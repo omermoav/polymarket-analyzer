@@ -144,3 +144,4 @@ class PipelineState(TypedDict):
     # Metadata (parallel-safe via operator.add)
     errors: Annotated[list[str], operator.add]
     tavily_usage: Annotated[list[dict], operator.add]
+    llm_usage: Annotated[list[dict], operator.add]

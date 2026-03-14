@@ -24,6 +24,7 @@ from polymarket_analyzer.state import (
 from polymarket_analyzer.utils.helpers import (
     format_articles_context,
     format_deep_sources_context,
+    make_llm_usage,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,8 +41,13 @@ def _topic_for_category(category: str) -> str:
 
 def _gap_check(
     question: str, articles_ctx: str, deep_sources_ctx: str
-) -> str | None:
-    """Identify the single most critical information gap. Returns a search query or None."""
+) -> tuple[str | None, list[dict]]:
+    """Identify the single most critical information gap.
+
+    Returns (search_query_or_none, llm_usage_records).
+    """
+    import time as _time
+
     settings = get_settings()
     client = get_openai()
 
@@ -61,17 +67,24 @@ Respond with JSON:
 {{"gap_query": "concise search query to fill the gap" or null}}"""
 
     try:
+        t0 = _time.time()
         response = client.chat.completions.create(
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
             temperature=0.2,
         )
-        data = json.loads(response.choices[0].message.content)
-        return data.get("gap_query")
+        elapsed = int((_time.time() - t0) * 1000)
+        response_text = response.choices[0].message.content
+        data = json.loads(response_text)
+        usage = [make_llm_usage(
+            "analyst", "gap_check", response, elapsed,
+            prompt=prompt, response_text=response_text,
+        )]
+        return data.get("gap_query"), usage
     except Exception as e:
         logger.warning(f"Gap check failed: {e}")
-        return None
+        return None, []
 
 
 async def _gap_fill(
@@ -111,8 +124,13 @@ async def _gap_fill(
 
 def _build_evidence_inventory(
     question: str, articles_ctx: str, deep_sources_ctx: str
-) -> EvidenceInventory:
-    """Categorize all evidence into verified facts, signals, and contradictions."""
+) -> tuple[EvidenceInventory, list[dict]]:
+    """Categorize all evidence into verified facts, signals, and contradictions.
+
+    Returns (evidence_inventory, llm_usage_records).
+    """
+    import time as _time
+
     settings = get_settings()
     client = get_openai()
 
@@ -145,17 +163,24 @@ Respond with JSON:
 }}"""
 
     try:
+        t0 = _time.time()
         response = client.chat.completions.create(
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
             temperature=0.1,
         )
-        data = json.loads(response.choices[0].message.content)
-        return EvidenceInventory(**data)
+        elapsed = int((_time.time() - t0) * 1000)
+        response_text = response.choices[0].message.content
+        data = json.loads(response_text)
+        usage = [make_llm_usage(
+            "analyst", "evidence_inventory", response, elapsed,
+            prompt=prompt, response_text=response_text,
+        )]
+        return EvidenceInventory(**data), usage
     except Exception as e:
         logger.warning(f"Evidence inventory failed: {e}")
-        return EvidenceInventory()
+        return EvidenceInventory(), []
 
 
 def _probability_assessment(
@@ -164,8 +189,13 @@ def _probability_assessment(
     evidence_inventory: EvidenceInventory,
     articles_ctx: str,
     deep_sources_ctx: str,
-) -> ProbabilityAssessment:
-    """Produce a probability estimate with confidence and reasoning."""
+) -> tuple[ProbabilityAssessment, list[dict]]:
+    """Produce a probability estimate with confidence and reasoning.
+
+    Returns (assessment, llm_usage_records).
+    """
+    import time as _time
+
     settings = get_settings()
     client = get_openai()
 
@@ -207,18 +237,25 @@ Rules:
 - divergence_explanation: required if |your estimate - market_probability| > 0.10"""
 
     try:
+        t0 = _time.time()
         response = client.chat.completions.create(
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
             temperature=0.3,
         )
-        data = json.loads(response.choices[0].message.content)
+        elapsed = int((_time.time() - t0) * 1000)
+        response_text = response.choices[0].message.content
+        data = json.loads(response_text)
         # Ensure market_probability is set correctly
         data["market_probability"] = market_probability
         # Clamp probability to valid range
         data["probability"] = max(0.0, min(1.0, float(data.get("probability", 0.5))))
-        return ProbabilityAssessment(**data)
+        usage = [make_llm_usage(
+            "analyst", "probability_assessment", response, elapsed,
+            prompt=prompt, response_text=response_text,
+        )]
+        return ProbabilityAssessment(**data), usage
     except Exception as e:
         logger.warning(f"Probability assessment failed: {e}")
         return ProbabilityAssessment(
@@ -228,7 +265,7 @@ Rules:
             key_factors={},
             market_probability=market_probability,
             divergence_explanation="",
-        )
+        ), []
 
 
 async def analyst_agent(state: PipelineState) -> dict:
@@ -251,10 +288,12 @@ async def analyst_agent(state: PipelineState) -> dict:
         deep_sources_ctx = format_deep_sources_context(all_deep)
 
         tavily_usage: list[dict] = []
+        llm_usage: list[dict] = []
         errors: list[str] = []
 
         # Step 1: Gap check
-        gap_query = _gap_check(question, articles_ctx, deep_sources_ctx)
+        gap_query, gap_check_llm = _gap_check(question, articles_ctx, deep_sources_ctx)
+        llm_usage.extend(gap_check_llm)
 
         # Step 2: Gap fill (if gap found)
         if gap_query:
@@ -278,18 +317,20 @@ async def analyst_agent(state: PipelineState) -> dict:
                 articles_ctx = format_articles_context(articles)
 
         # Step 3: Evidence inventory
-        evidence_inventory = _build_evidence_inventory(
+        evidence_inventory, evidence_llm = _build_evidence_inventory(
             question, articles_ctx, deep_sources_ctx
         )
+        llm_usage.extend(evidence_llm)
 
         # Step 4: Probability assessment
-        assessment = _probability_assessment(
+        assessment, assessment_llm = _probability_assessment(
             question,
             market_probability,
             evidence_inventory,
             articles_ctx,
             deep_sources_ctx,
         )
+        llm_usage.extend(assessment_llm)
 
         return {
             "articles": articles,  # May include gap-fill results
@@ -297,6 +338,7 @@ async def analyst_agent(state: PipelineState) -> dict:
             "assessment": assessment.model_dump(),
             "errors": errors,
             "tavily_usage": tavily_usage,
+            "llm_usage": llm_usage,
         }
 
     except Exception as e:
@@ -314,4 +356,5 @@ async def analyst_agent(state: PipelineState) -> dict:
             ).model_dump(),
             "errors": [f"Analyst agent error: {str(e)}"],
             "tavily_usage": [],
+            "llm_usage": [],
         }

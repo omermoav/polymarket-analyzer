@@ -160,7 +160,7 @@ class TestClassifyMarket:
         mock_client.chat.completions.create.return_value = mock_response
         mock_openai.return_value = mock_client
 
-        result = _classify_market(
+        result, llm_usage = _classify_market(
             question="Will the incumbent win?",
             description="Election market",
             outcomes=["Yes", "No"],
@@ -171,6 +171,11 @@ class TestClassifyMarket:
         assert isinstance(result, MarketClassification)
         assert result.category == "politics"
         assert len(result.search_queries) == 3
+        assert len(llm_usage) == 1
+        assert llm_usage[0]["purpose"] == "classification"
+        # Verify prompt/response are captured
+        assert "Will the incumbent win?" in llm_usage[0]["prompt"]
+        assert llm_usage[0]["response_text"] == MOCK_CLASSIFICATION_JSON
 
     @patch("polymarket_analyzer.agents.market_data.get_openai")
     @patch("polymarket_analyzer.agents.market_data.get_settings")
@@ -180,7 +185,7 @@ class TestClassifyMarket:
         mock_client.chat.completions.create.side_effect = Exception("API down")
         mock_openai.return_value = mock_client
 
-        result = _classify_market(
+        result, llm_usage = _classify_market(
             question="Test question?",
             description="",
             outcomes=[],
@@ -189,6 +194,7 @@ class TestClassifyMarket:
             resolution_content="",
         )
         assert result.category == "general"
+        assert llm_usage == []
 
 
 # --- market_data_agent ---
@@ -204,12 +210,15 @@ class TestMarketDataAgent:
     ):
         mock_fetch.return_value = MOCK_EVENT
         mock_extract.return_value = ("Extracted content", [{"method": "extract"}])
-        mock_classify.return_value = MarketClassification(
-            category="politics",
-            search_queries=["q1", "q2", "q3"],
-            key_entities=["Entity"],
-            has_resolution_source=True,
-            resolution_domain="apnews.com",
+        mock_classify.return_value = (
+            MarketClassification(
+                category="politics",
+                search_queries=["q1", "q2", "q3"],
+                key_entities=["Entity"],
+                has_resolution_source=True,
+                resolution_domain="apnews.com",
+            ),
+            [{"agent": "market_data", "purpose": "classification"}],
         )
 
         state = {"polymarket_url": "https://polymarket.com/event/presidential-election-2024"}
@@ -229,11 +238,14 @@ class TestMarketDataAgent:
     ):
         mock_fetch.return_value = MOCK_EVENT_NO_RESOLUTION
         mock_extract.return_value = ("Page content", [])
-        mock_classify.return_value = MarketClassification(
-            category="crypto",
-            search_queries=["q1"],
-            key_entities=[],
-            has_resolution_source=False,
+        mock_classify.return_value = (
+            MarketClassification(
+                category="crypto",
+                search_queries=["q1"],
+                key_entities=[],
+                has_resolution_source=False,
+            ),
+            [],
         )
 
         state = {"polymarket_url": "https://polymarket.com/event/crypto-market"}

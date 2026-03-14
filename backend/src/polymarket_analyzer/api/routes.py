@@ -81,6 +81,20 @@ async def _run_pipeline_background(analysis_id: str, url: str) -> None:
                 result_count=usage_entry.get("result_count", 0),
             )
 
+        # Log per-agent LLM usage
+        for llm_entry in result.get("llm_usage", []):
+            agent = llm_entry.get("agent", "unknown")
+            pipeline_logger.log_llm_call(
+                agent_name=agent,
+                purpose=llm_entry.get("purpose", ""),
+                model=llm_entry.get("model", ""),
+                input_tokens=llm_entry.get("input_tokens", 0),
+                output_tokens=llm_entry.get("output_tokens", 0),
+                response_time_ms=llm_entry.get("response_time_ms", 0),
+                prompt=llm_entry.get("prompt", ""),
+                response_text=llm_entry.get("response_text", ""),
+            )
+
         complete_analysis(analysis_id, result, elapsed_ms)
         logger.info(
             f"Analysis {analysis_id} completed in {elapsed_ms}ms"

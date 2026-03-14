@@ -77,8 +77,13 @@ class TestGapCheck:
         mock_client.chat.completions.create.return_value = mock_response
         mock_openai.return_value = mock_client
 
-        result = _gap_check("Will X happen?", "articles...", "sources...")
+        result, llm_usage = _gap_check("Will X happen?", "articles...", "sources...")
         assert result == "latest Fed interest rate decision 2026"
+        assert len(llm_usage) == 1
+        assert llm_usage[0]["purpose"] == "gap_check"
+        # Verify prompt/response are captured
+        assert "Will X happen?" in llm_usage[0]["prompt"]
+        assert llm_usage[0]["response_text"] == MOCK_GAP_JSON
 
     @patch("polymarket_analyzer.agents.analyst.get_openai")
     @patch("polymarket_analyzer.agents.analyst.get_settings")
@@ -90,8 +95,9 @@ class TestGapCheck:
         mock_client.chat.completions.create.return_value = mock_response
         mock_openai.return_value = mock_client
 
-        result = _gap_check("Will X happen?", "articles...", "sources...")
+        result, llm_usage = _gap_check("Will X happen?", "articles...", "sources...")
         assert result is None
+        assert len(llm_usage) == 1
 
     @patch("polymarket_analyzer.agents.analyst.get_openai")
     @patch("polymarket_analyzer.agents.analyst.get_settings")
@@ -101,8 +107,9 @@ class TestGapCheck:
         mock_client.chat.completions.create.side_effect = Exception("LLM error")
         mock_openai.return_value = mock_client
 
-        result = _gap_check("Will X happen?", "articles...", "sources...")
+        result, llm_usage = _gap_check("Will X happen?", "articles...", "sources...")
         assert result is None
+        assert llm_usage == []
 
 
 # --- _gap_fill ---
@@ -160,11 +167,16 @@ class TestBuildEvidenceInventory:
         mock_client.chat.completions.create.return_value = mock_response
         mock_openai.return_value = mock_client
 
-        result = _build_evidence_inventory("Will X?", "articles...", "sources...")
+        result, llm_usage = _build_evidence_inventory("Will X?", "articles...", "sources...")
         assert isinstance(result, EvidenceInventory)
         assert len(result.verified_facts) == 1
         assert len(result.unverified_signals) == 1
         assert len(result.contradictions) == 0
+        assert len(llm_usage) == 1
+        assert llm_usage[0]["purpose"] == "evidence_inventory"
+        # Verify prompt/response are captured
+        assert "Will X?" in llm_usage[0]["prompt"]
+        assert llm_usage[0]["response_text"] == MOCK_EVIDENCE_JSON
 
     @patch("polymarket_analyzer.agents.analyst.get_openai")
     @patch("polymarket_analyzer.agents.analyst.get_settings")
@@ -174,9 +186,10 @@ class TestBuildEvidenceInventory:
         mock_client.chat.completions.create.side_effect = Exception("LLM down")
         mock_openai.return_value = mock_client
 
-        result = _build_evidence_inventory("Will X?", "articles...", "sources...")
+        result, llm_usage = _build_evidence_inventory("Will X?", "articles...", "sources...")
         assert isinstance(result, EvidenceInventory)
         assert result.verified_facts == []
+        assert llm_usage == []
 
 
 # --- _probability_assessment ---
@@ -196,12 +209,17 @@ class TestProbabilityAssessment:
         evidence = EvidenceInventory(
             verified_facts=[{"fact": "GDP grew 3.2%", "source": "bls.gov"}],
         )
-        result = _probability_assessment("Will X?", 0.65, evidence, "articles...", "sources...")
+        result, llm_usage = _probability_assessment("Will X?", 0.65, evidence, "articles...", "sources...")
         assert isinstance(result, ProbabilityAssessment)
         assert result.probability == 0.72
         assert result.confidence == "medium"
         assert result.market_probability == 0.65  # Overridden to actual value
         assert len(result.key_factors.get("bull_case", [])) == 2
+        assert len(llm_usage) == 1
+        assert llm_usage[0]["purpose"] == "probability_assessment"
+        # Verify prompt/response are captured
+        assert "Will X?" in llm_usage[0]["prompt"]
+        assert llm_usage[0]["response_text"] == MOCK_ASSESSMENT_JSON
 
     @patch("polymarket_analyzer.agents.analyst.get_openai")
     @patch("polymarket_analyzer.agents.analyst.get_settings")
@@ -212,9 +230,10 @@ class TestProbabilityAssessment:
         mock_openai.return_value = mock_client
 
         evidence = EvidenceInventory()
-        result = _probability_assessment("Will X?", 0.55, evidence, "", "")
+        result, llm_usage = _probability_assessment("Will X?", 0.55, evidence, "", "")
         assert result.probability == 0.55
         assert result.confidence == "low"
+        assert llm_usage == []
 
     @patch("polymarket_analyzer.agents.analyst.get_openai")
     @patch("polymarket_analyzer.agents.analyst.get_settings")
@@ -236,7 +255,7 @@ class TestProbabilityAssessment:
         mock_openai.return_value = mock_client
 
         evidence = EvidenceInventory()
-        result = _probability_assessment("Will X?", 0.5, evidence, "", "")
+        result, llm_usage = _probability_assessment("Will X?", 0.5, evidence, "", "")
         assert result.probability == 1.0  # Clamped
 
 
@@ -285,17 +304,23 @@ class TestAnalystAgent:
     @patch("polymarket_analyzer.agents.analyst._gap_check")
     async def test_full_pipeline_no_gap(self, mock_gap, mock_evidence, mock_assess):
         """Full pipeline with no evidence gap."""
-        mock_gap.return_value = None
-        mock_evidence.return_value = EvidenceInventory(
-            verified_facts=[{"fact": "GDP grew", "source": "bls.gov"}],
+        mock_gap.return_value = (None, [{"agent": "analyst", "purpose": "gap_check"}])
+        mock_evidence.return_value = (
+            EvidenceInventory(
+                verified_facts=[{"fact": "GDP grew", "source": "bls.gov"}],
+            ),
+            [{"agent": "analyst", "purpose": "evidence_inventory"}],
         )
-        mock_assess.return_value = ProbabilityAssessment(
-            probability=0.72,
-            confidence="medium",
-            reasoning="Based on evidence...",
-            key_factors={"bull_case": ["A"], "bear_case": ["B"]},
-            market_probability=0.65,
-            divergence_explanation="",
+        mock_assess.return_value = (
+            ProbabilityAssessment(
+                probability=0.72,
+                confidence="medium",
+                reasoning="Based on evidence...",
+                key_factors={"bull_case": ["A"], "bear_case": ["B"]},
+                market_probability=0.65,
+                divergence_explanation="",
+            ),
+            [{"agent": "analyst", "purpose": "probability_assessment"}],
         )
 
         result = await analyst_agent(self._base_state())
@@ -312,19 +337,22 @@ class TestAnalystAgent:
     @patch("polymarket_analyzer.agents.analyst._gap_check")
     async def test_pipeline_with_gap_fill(self, mock_gap, mock_fill, mock_evidence, mock_assess):
         """Pipeline with evidence gap → gap fill → articles extended."""
-        mock_gap.return_value = "latest Fed rate decision"
+        mock_gap.return_value = ("latest Fed rate decision", [{"agent": "analyst", "purpose": "gap_check"}])
         mock_fill.return_value = (
             [
                 {"title": "Fed Holds", "url": "https://reuters.com/fed", "content": "Rate steady", "score": 0.85},
             ],
             [{"method": "search", "credits": 2}],
         )
-        mock_evidence.return_value = EvidenceInventory()
-        mock_assess.return_value = ProbabilityAssessment(
-            probability=0.70,
-            confidence="medium",
-            reasoning="Updated with Fed data",
-            market_probability=0.65,
+        mock_evidence.return_value = (EvidenceInventory(), [])
+        mock_assess.return_value = (
+            ProbabilityAssessment(
+                probability=0.70,
+                confidence="medium",
+                reasoning="Updated with Fed data",
+                market_probability=0.65,
+            ),
+            [],
         )
 
         result = await analyst_agent(self._base_state())
@@ -349,13 +377,16 @@ class TestAnalystAgent:
     @patch("polymarket_analyzer.agents.analyst._gap_check")
     async def test_gap_check_called_with_context(self, mock_gap, mock_evidence, mock_assess):
         """Gap check receives formatted articles and deep sources context."""
-        mock_gap.return_value = None
-        mock_evidence.return_value = EvidenceInventory()
-        mock_assess.return_value = ProbabilityAssessment(
-            probability=0.5,
-            confidence="low",
-            reasoning="test",
-            market_probability=0.5,
+        mock_gap.return_value = (None, [])
+        mock_evidence.return_value = (EvidenceInventory(), [])
+        mock_assess.return_value = (
+            ProbabilityAssessment(
+                probability=0.5,
+                confidence="low",
+                reasoning="test",
+                market_probability=0.5,
+            ),
+            [],
         )
 
         await analyst_agent(self._base_state())

@@ -168,9 +168,14 @@ class TestGenerateReportLLM:
         mock_client.chat.completions.create.return_value = mock_response
         mock_openai.return_value = mock_client
 
-        result = _generate_report_llm("context data", "Will X happen?")
+        result, llm_usage = _generate_report_llm("context data", "Will X happen?")
         assert "Report" in result
         assert "Executive Summary" in result
+        assert len(llm_usage) == 1
+        assert llm_usage[0]["purpose"] == "report_generation"
+        # Verify prompt/response are captured
+        assert "Will X happen?" in llm_usage[0]["prompt"]
+        assert "Executive Summary" in llm_usage[0]["response_text"]
 
     @patch("polymarket_analyzer.agents.report_writer.get_openai")
     @patch("polymarket_analyzer.agents.report_writer.get_settings")
@@ -182,7 +187,7 @@ class TestGenerateReportLLM:
         mock_client.chat.completions.create.return_value = mock_response
         mock_openai.return_value = mock_client
 
-        _generate_report_llm("context", "Will BTC hit 100k?")
+        _report, _usage = _generate_report_llm("context", "Will BTC hit 100k?")
         call_args = mock_client.chat.completions.create.call_args
         prompt = call_args[1]["messages"][0]["content"]
         assert "Will BTC hit 100k?" in prompt
@@ -198,7 +203,7 @@ class TestGenerateReportLLM:
         mock_client.chat.completions.create.return_value = mock_response
         mock_openai.return_value = mock_client
 
-        _generate_report_llm("ctx", "Q?")
+        _report, _usage = _generate_report_llm("ctx", "Q?")
         call_args = mock_client.chat.completions.create.call_args
         # Should NOT have response_format set to json_object
         assert "response_format" not in call_args[1]
@@ -343,18 +348,22 @@ class TestReportWriterAgent:
     @pytest.mark.asyncio
     @patch("polymarket_analyzer.agents.report_writer._generate_report_llm")
     async def test_full_pipeline(self, mock_llm):
-        mock_llm.return_value = "# Test Report\n\nGenerated report content."
+        mock_llm.return_value = (
+            "# Test Report\n\nGenerated report content.",
+            [{"agent": "report_writer", "purpose": "report_generation"}],
+        )
 
         result = await report_writer_agent(_base_state())
         assert "Test Report" in result["report"]
         assert result["errors"] == []
         assert result["tavily_usage"] == []
+        assert len(result["llm_usage"]) == 1
         assert "news" in result["sources"]
 
     @pytest.mark.asyncio
     @patch("polymarket_analyzer.agents.report_writer._generate_report_llm")
     async def test_sources_grouped_by_type(self, mock_llm):
-        mock_llm.return_value = "# Report"
+        mock_llm.return_value = ("# Report", [])
 
         result = await report_writer_agent(_base_state())
         sources = result["sources"]
@@ -373,6 +382,7 @@ class TestReportWriterAgent:
         assert "Will X happen by 2026?" in result["report"]
         assert "Executive Summary" in result["report"]
         assert result["errors"] == []  # Template fallback is graceful, not an error
+        assert result["llm_usage"] == []  # No LLM usage on failure
 
     @pytest.mark.asyncio
     @patch("polymarket_analyzer.agents.report_writer.format_sources_by_type")
@@ -390,7 +400,7 @@ class TestReportWriterAgent:
     @pytest.mark.asyncio
     @patch("polymarket_analyzer.agents.report_writer._generate_report_llm")
     async def test_empty_articles(self, mock_llm):
-        mock_llm.return_value = "# Report"
+        mock_llm.return_value = ("# Report", [])
         state = _base_state()
         state["articles"] = []
         state["deep_sources"] = []
@@ -403,7 +413,7 @@ class TestReportWriterAgent:
     @patch("polymarket_analyzer.agents.report_writer._generate_report_llm")
     async def test_context_passed_to_llm(self, mock_llm):
         """Verify _build_report_context output is passed to LLM."""
-        mock_llm.return_value = "# Report"
+        mock_llm.return_value = ("# Report", [])
 
         await report_writer_agent(_base_state())
         mock_llm.assert_called_once()

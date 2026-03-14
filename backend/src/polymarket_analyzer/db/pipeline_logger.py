@@ -73,6 +73,8 @@ class PipelineLogger:
         input_tokens: int = 0,
         output_tokens: int = 0,
         response_time_ms: int = 0,
+        prompt: str = "",
+        response_text: str = "",
     ) -> None:
         """Append an LLM call record to the agent's log."""
         call = {
@@ -81,6 +83,8 @@ class PipelineLogger:
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "response_time_ms": response_time_ms,
+            "prompt": prompt,
+            "response_text": response_text,
             "timestamp": datetime.now(timezone.utc),
         }
         self._collection.update_one(

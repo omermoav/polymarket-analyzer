@@ -11,6 +11,7 @@ from polymarket_analyzer.clients.openai_client import get_openai
 from polymarket_analyzer.clients.tavily_client import get_async_tavily
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import Article, PipelineState, TavilyUsage
+from polymarket_analyzer.utils.helpers import make_llm_usage
 from polymarket_analyzer.utils.filters import (
     deduplicate_by_domain,
     deduplicate_by_url,
@@ -116,10 +117,15 @@ async def _parallel_search(
 
 def _verify_relevance(
     results: list[dict], question: str, max_to_verify: int = 10
-) -> list[dict]:
-    """Use LLM to batch-verify relevance of top results."""
+) -> tuple[list[dict], list[dict]]:
+    """Use LLM to batch-verify relevance of top results.
+
+    Returns (verified_results, llm_usage_records).
+    """
+    import time as _time
+
     if not results:
-        return []
+        return [], []
 
     settings = get_settings()
     client = get_openai()
@@ -145,22 +151,29 @@ Only include indices of results that contain information directly useful
 for predicting the outcome of the market question."""
 
     try:
+        t0 = _time.time()
         response = client.chat.completions.create(
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
             temperature=0.1,
         )
-        data = json.loads(response.choices[0].message.content)
+        elapsed = int((_time.time() - t0) * 1000)
+        response_text = response.choices[0].message.content
+        data = json.loads(response_text)
         relevant_indices = set(data.get("relevant_indices", range(len(to_verify))))
 
         verified = [r for i, r in enumerate(to_verify) if i in relevant_indices]
         # Add back any results beyond the verification batch
         verified.extend(results[max_to_verify:])
-        return verified
+        usage = [make_llm_usage(
+            "researcher", "relevance_check", response, elapsed,
+            prompt=prompt, response_text=response_text,
+        )]
+        return verified, usage
     except Exception as e:
         logger.warning(f"Relevance verification failed: {e}")
-        return results  # Return unfiltered on failure
+        return results, []  # Return unfiltered on failure
 
 
 async def researcher_agent(state: PipelineState) -> dict:
@@ -191,6 +204,7 @@ async def researcher_agent(state: PipelineState) -> dict:
                 "articles": [],
                 "errors": ["Researcher: no search results returned"],
                 "tavily_usage": tavily_usage,
+                "llm_usage": [],
             }
 
         # 4. Sort by relevance score (highest first)
@@ -208,7 +222,7 @@ async def researcher_agent(state: PipelineState) -> dict:
         deduped_domain = deduplicate_by_domain(deduped_url, max_per_domain=3)
 
         # 8. LLM relevance verification
-        verified = _verify_relevance(deduped_domain, question)
+        verified, llm_usage = _verify_relevance(deduped_domain, question)
 
         # 9. Convert to Article models, cap at MAX_ARTICLES
         articles = []
@@ -230,6 +244,7 @@ async def researcher_agent(state: PipelineState) -> dict:
             "articles": articles,
             "errors": [],
             "tavily_usage": tavily_usage,
+            "llm_usage": llm_usage,
         }
 
     except Exception as e:
@@ -238,4 +253,5 @@ async def researcher_agent(state: PipelineState) -> dict:
             "articles": [],
             "errors": [f"Researcher agent error: {str(e)}"],
             "tavily_usage": [],
+            "llm_usage": [],
         }

@@ -19,6 +19,7 @@ export interface Analysis {
   sources: Record<string, string[]> | null;
   errors: string[];
   tavily_usage: TavilyUsage[];
+  llm_usage: LlmUsage[];
   tavily_research_result: string | null;
   tavily_research_sources: ResearchSource[] | null;
   tavily_research_time_ms: number | null;
@@ -83,6 +84,17 @@ export interface TavilyUsage {
   credits: number;
   response_time_ms: number;
   result_count: number;
+}
+
+export interface LlmUsage {
+  agent: string;
+  purpose: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  response_time_ms: number;
+  prompt: string;
+  response_text: string;
 }
 
 export interface ResearchSource {

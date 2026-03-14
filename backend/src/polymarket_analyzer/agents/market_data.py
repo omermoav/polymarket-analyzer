@@ -11,7 +11,7 @@ from polymarket_analyzer.clients.polymarket import fetch_event, parse_market_dat
 from polymarket_analyzer.clients.tavily_client import get_sync_tavily
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import MarketClassification, PipelineState, TavilyUsage
-from polymarket_analyzer.utils.helpers import extract_domain, extract_slug
+from polymarket_analyzer.utils.helpers import extract_domain, extract_slug, make_llm_usage
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +94,13 @@ def _classify_market(
     probability: float,
     page_content: str,
     resolution_content: str,
-) -> MarketClassification:
-    """Use LLM to classify the market and generate search queries."""
+) -> tuple[MarketClassification, list[dict]]:
+    """Use LLM to classify the market and generate search queries.
+
+    Returns (classification, llm_usage_records).
+    """
+    import time as _time
+
     settings = get_settings()
     client = get_openai()
 
@@ -126,17 +131,24 @@ Requirements:
 - resolution_domain: the domain of the resolution source, or null."""
 
     try:
+        t0 = _time.time()
         response = client.chat.completions.create(
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
             temperature=0.2,
         )
-        data = json.loads(response.choices[0].message.content)
-        return MarketClassification(**data)
+        elapsed = int((_time.time() - t0) * 1000)
+        response_text = response.choices[0].message.content
+        data = json.loads(response_text)
+        usage = [make_llm_usage(
+            "market_data", "classification", response, elapsed,
+            prompt=prompt, response_text=response_text,
+        )]
+        return MarketClassification(**data), usage
     except Exception as e:
         logger.error(f"Classification failed: {e}")
-        return _default_classification(question)
+        return _default_classification(question), []
 
 
 def _default_classification(question: str) -> MarketClassification:
@@ -176,6 +188,7 @@ async def market_data_agent(state: PipelineState) -> dict:
                 ).model_dump(),
                 "errors": [f"Could not extract slug from URL: {url}"],
                 "tavily_usage": [],
+                "llm_usage": [],
             }
 
         # 2. Fetch event from Polymarket Gamma API
@@ -191,6 +204,7 @@ async def market_data_agent(state: PipelineState) -> dict:
                 ).model_dump(),
                 "errors": [f"No event found for slug: {slug}"],
                 "tavily_usage": [],
+                "llm_usage": [],
             }
 
         # 3. Parse market data
@@ -218,7 +232,7 @@ async def market_data_agent(state: PipelineState) -> dict:
             logger.info("No resolution source URL — UMA oracle market")
 
         # 6. LLM Classification
-        classification = _classify_market(
+        classification, llm_usage = _classify_market(
             question=question,
             description=market_data.get("description", ""),
             outcomes=market_data.get("outcomes", []),
@@ -243,6 +257,7 @@ async def market_data_agent(state: PipelineState) -> dict:
             "classification": classification.model_dump(),
             "errors": errors,
             "tavily_usage": tavily_usage,
+            "llm_usage": llm_usage,
         }
 
     except Exception as e:
@@ -257,4 +272,5 @@ async def market_data_agent(state: PipelineState) -> dict:
             ).model_dump(),
             "errors": [f"Market data agent error: {str(e)}"],
             "tavily_usage": [],
+            "llm_usage": [],
         }

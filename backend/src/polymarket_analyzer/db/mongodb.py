@@ -75,6 +75,7 @@ def create_analysis(polymarket_url: str, analysis_id: str) -> dict:
         # Metadata
         "errors": [],
         "tavily_usage": [],
+        "llm_usage": [],
         # Research API comparison (populated separately)
         "tavily_research_result": None,
         "tavily_research_sources": None,
@@ -105,6 +106,7 @@ def complete_analysis(
             "sources": result.get("sources"),
             "errors": result.get("errors", []),
             "tavily_usage": result.get("tavily_usage", []),
+            "llm_usage": result.get("llm_usage", []),
         }
     }
     get_analyses_collection().update_one({"_id": analysis_id}, update)

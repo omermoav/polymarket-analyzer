@@ -148,8 +148,13 @@ class TestVerifyRelevance:
             {"title": "Relevant 2", "content": "Good"},
             {"title": "Irrelevant", "content": "Bad"},
         ]
-        verified = _verify_relevance(results, "Will X happen?")
+        verified, llm_usage = _verify_relevance(results, "Will X happen?")
         assert len(verified) == 2
+        assert len(llm_usage) == 1
+        assert llm_usage[0]["purpose"] == "relevance_check"
+        # Verify prompt/response are captured
+        assert "Will X happen?" in llm_usage[0]["prompt"]
+        assert llm_usage[0]["response_text"] == MOCK_VERIFICATION_JSON
 
     @patch("polymarket_analyzer.agents.researcher.get_openai")
     @patch("polymarket_analyzer.agents.researcher.get_settings")
@@ -160,11 +165,14 @@ class TestVerifyRelevance:
         mock_openai.return_value = mock_client
 
         results = [{"title": "A"}, {"title": "B"}]
-        verified = _verify_relevance(results, "question")
+        verified, llm_usage = _verify_relevance(results, "question")
         assert len(verified) == 2  # All returned on failure
+        assert llm_usage == []
 
     def test_empty_results(self):
-        assert _verify_relevance([], "question") == []
+        verified, llm_usage = _verify_relevance([], "question")
+        assert verified == []
+        assert llm_usage == []
 
 
 # --- researcher_agent ---
@@ -198,7 +206,7 @@ class TestResearcherAgent:
             ],
             [{"method": "search"}],
         )
-        mock_verify.side_effect = lambda results, q, **kw: results
+        mock_verify.side_effect = lambda results, q, **kw: (results, [])
 
         state = {
             "polymarket_url": "https://polymarket.com/event/test",
@@ -256,7 +264,7 @@ class TestResearcherAgent:
             ],
             [],
         )
-        mock_verify.side_effect = lambda results, q, **kw: results
+        mock_verify.side_effect = lambda results, q, **kw: (results, [])
 
         state = {
             "polymarket_url": "https://polymarket.com/event/test",
@@ -275,7 +283,7 @@ class TestResearcherAgent:
             [{"title": "R", "url": "https://x.com/1", "content": "c", "score": 0.9}],
             [],
         )
-        mock_verify.side_effect = lambda results, q, **kw: results
+        mock_verify.side_effect = lambda results, q, **kw: (results, [])
 
         state = {
             "polymarket_url": "https://polymarket.com/event/test",

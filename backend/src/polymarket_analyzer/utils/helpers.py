@@ -89,3 +89,38 @@ def format_sources_by_type(
             sources["deep_sources"].append(url)
 
     return sources
+
+
+def make_llm_usage(
+    agent: str,
+    purpose: str,
+    response,
+    response_time_ms: int = 0,
+    prompt: str = "",
+    response_text: str = "",
+) -> dict:
+    """Build a standardized LLM usage record from an OpenAI response.
+
+    Args:
+        agent: Agent name (e.g., "market_data", "analyst").
+        purpose: What this LLM call does (e.g., "classification", "gap_check").
+        response: The OpenAI ChatCompletion response object.
+        response_time_ms: Wall-clock time for the call in milliseconds.
+        prompt: The full prompt text sent to the LLM.
+        response_text: The full response text received from the LLM.
+
+    Returns:
+        Dict matching the llm_usage schema.
+    """
+    usage = getattr(response, "usage", None)
+    model = getattr(response, "model", "")
+    return {
+        "agent": agent,
+        "purpose": purpose,
+        "model": model,
+        "input_tokens": getattr(usage, "prompt_tokens", 0) if usage else 0,
+        "output_tokens": getattr(usage, "completion_tokens", 0) if usage else 0,
+        "response_time_ms": response_time_ms,
+        "prompt": prompt,
+        "response_text": response_text,
+    }

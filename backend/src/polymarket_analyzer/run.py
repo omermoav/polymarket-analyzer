@@ -66,9 +66,12 @@ def main():
         # Summary footer
         errors = result.get("errors", [])
         usage = result.get("tavily_usage", [])
+        llm_usage = result.get("llm_usage", [])
         total_credits = sum(u.get("credits", 0) for u in usage)
+        total_tokens = sum(u.get("input_tokens", 0) + u.get("output_tokens", 0) for u in llm_usage)
         print(f"\n---\n")
         print(f"Tavily API calls: {len(usage)} | Credits used: {total_credits}")
+        print(f"LLM calls: {len(llm_usage)} | Total tokens: {total_tokens}")
         if errors:
             print(f"Warnings/Errors: {len(errors)}")
             for err in errors:

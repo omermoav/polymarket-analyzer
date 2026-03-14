@@ -459,6 +459,7 @@ async def deep_source_agent(state: PipelineState) -> dict:
             "cross_platform": cross_platform,
             "errors": errors,
             "tavily_usage": tavily_usage,
+            "llm_usage": [],
         }
 
     except Exception as e:
@@ -468,4 +469,5 @@ async def deep_source_agent(state: PipelineState) -> dict:
             "cross_platform": [],
             "errors": [f"Deep source agent error: {str(e)}"],
             "tavily_usage": [],
+            "llm_usage": [],
         }

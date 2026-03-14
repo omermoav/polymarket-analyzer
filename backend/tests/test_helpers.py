@@ -1,11 +1,14 @@
 """Tests for utility helper functions."""
 
+from unittest.mock import MagicMock
+
 from polymarket_analyzer.utils.helpers import (
     extract_domain,
     extract_slug,
     format_articles_context,
     format_deep_sources_context,
     format_sources_by_type,
+    make_llm_usage,
 )
 
 
@@ -122,3 +125,51 @@ class TestFormatSourcesByType:
         articles = [{"url": ""}, {"url": "https://x.com"}]
         result = format_sources_by_type(articles, [])
         assert len(result["news"]) == 1
+
+
+class TestMakeLlmUsage:
+    def test_basic_fields(self):
+        mock_response = MagicMock()
+        mock_response.model = "gpt-4o-mini"
+        mock_response.usage = MagicMock(prompt_tokens=100, completion_tokens=50)
+
+        result = make_llm_usage("analyst", "gap_check", mock_response, 500)
+        assert result["agent"] == "analyst"
+        assert result["purpose"] == "gap_check"
+        assert result["model"] == "gpt-4o-mini"
+        assert result["input_tokens"] == 100
+        assert result["output_tokens"] == 50
+        assert result["response_time_ms"] == 500
+        assert result["prompt"] == ""
+        assert result["response_text"] == ""
+
+    def test_with_prompt_and_response(self):
+        mock_response = MagicMock()
+        mock_response.model = "gpt-4o-mini"
+        mock_response.usage = MagicMock(prompt_tokens=200, completion_tokens=100)
+
+        result = make_llm_usage(
+            "market_data", "classification", mock_response, 800,
+            prompt="Analyze this market...",
+            response_text='{"category": "politics"}',
+        )
+        assert result["prompt"] == "Analyze this market..."
+        assert result["response_text"] == '{"category": "politics"}'
+        assert result["input_tokens"] == 200
+        assert result["output_tokens"] == 100
+
+    def test_no_usage_attribute(self):
+        mock_response = MagicMock(spec=[])  # No attributes
+        result = make_llm_usage("researcher", "relevance_check", mock_response, 300)
+        assert result["input_tokens"] == 0
+        assert result["output_tokens"] == 0
+        assert result["model"] == ""
+
+    def test_none_usage(self):
+        mock_response = MagicMock()
+        mock_response.model = "gpt-4o-mini"
+        mock_response.usage = None
+
+        result = make_llm_usage("analyst", "evidence_inventory", mock_response, 400)
+        assert result["input_tokens"] == 0
+        assert result["output_tokens"] == 0

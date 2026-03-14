@@ -18,6 +18,7 @@ from polymarket_analyzer.utils.helpers import (
     format_articles_context,
     format_deep_sources_context,
     format_sources_by_type,
+    make_llm_usage,
 )
 
 logger = logging.getLogger(__name__)
@@ -97,8 +98,13 @@ Contradictions: {json.dumps(evidence_inventory.get("contradictions", []), indent
     return "\n\n".join(parts)
 
 
-def _generate_report_llm(context: str, question: str) -> str:
-    """Generate the report via LLM call."""
+def _generate_report_llm(context: str, question: str) -> tuple[str, list[dict]]:
+    """Generate the report via LLM call.
+
+    Returns (report_markdown, llm_usage_records).
+    """
+    import time as _time
+
     settings = get_settings()
     client = get_openai()
 
@@ -156,13 +162,20 @@ Requirements:
 - Keep it concise but comprehensive
 - Market question: {question}"""
 
+    t0 = _time.time()
     response = client.chat.completions.create(
         model=settings.openai_model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.4,
         max_tokens=4000,
     )
-    return response.choices[0].message.content
+    elapsed = int((_time.time() - t0) * 1000)
+    response_text = response.choices[0].message.content
+    usage = [make_llm_usage(
+        "report_writer", "report_generation", response, elapsed,
+        prompt=prompt, response_text=response_text,
+    )]
+    return response_text, usage
 
 
 def _generate_report_template(state: dict) -> str:
@@ -288,8 +301,10 @@ async def report_writer_agent(state: PipelineState) -> dict:
         context = _build_report_context(state)
 
         # Generate report via LLM
+        llm_usage: list[dict] = []
         try:
-            report = _generate_report_llm(context, question)
+            report, report_llm = _generate_report_llm(context, question)
+            llm_usage.extend(report_llm)
         except Exception as e:
             logger.warning(f"LLM report generation failed: {e}, using template")
             report = _generate_report_template(state)
@@ -302,6 +317,7 @@ async def report_writer_agent(state: PipelineState) -> dict:
             "sources": sources,
             "errors": [],
             "tavily_usage": [],
+            "llm_usage": llm_usage,
         }
 
     except Exception as e:
@@ -317,4 +333,5 @@ async def report_writer_agent(state: PipelineState) -> dict:
             "sources": {},
             "errors": [f"Report writer error: {str(e)}"],
             "tavily_usage": [],
+            "llm_usage": [],
         }
