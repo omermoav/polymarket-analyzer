@@ -108,7 +108,11 @@ class PipelineLogger:
         )
         duration_ms = None
         if doc and doc.get("started_at"):
-            delta = now - doc["started_at"]
+            started = doc["started_at"]
+            # MongoDB returns naive datetimes; make tz-aware for subtraction
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            delta = now - started
             duration_ms = int(delta.total_seconds() * 1000)
 
         update: dict[str, Any] = {
@@ -139,7 +143,10 @@ class PipelineLogger:
         )
         duration_ms = None
         if doc and doc.get("started_at"):
-            delta = now - doc["started_at"]
+            started = doc["started_at"]
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            delta = now - started
             duration_ms = int(delta.total_seconds() * 1000)
 
         self._collection.update_one(

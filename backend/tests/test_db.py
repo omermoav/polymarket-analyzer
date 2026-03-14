@@ -221,6 +221,24 @@ class TestPipelineLogger:
         assert update["duration_ms"] is not None
 
     @patch("polymarket_analyzer.db.pipeline_logger.get_agent_logs_collection")
+    def test_log_agent_complete_naive_datetime(self, mock_coll):
+        """MongoDB returns naive datetimes; duration calc must handle them."""
+        mock_collection = MagicMock()
+        # Simulate MongoDB returning a naive datetime (no tzinfo)
+        mock_collection.find_one.return_value = {
+            "started_at": datetime(2026, 3, 13, 10, 0, 0),  # naive
+        }
+        mock_coll.return_value = mock_collection
+
+        pl = PipelineLogger("analysis-1")
+        pl.log_agent_complete("market_data", "Done")
+
+        update = mock_collection.update_one.call_args[0][1]["$set"]
+        assert update["status"] == "completed"
+        assert update["duration_ms"] is not None
+        assert update["duration_ms"] >= 0
+
+    @patch("polymarket_analyzer.db.pipeline_logger.get_agent_logs_collection")
     def test_log_agent_error(self, mock_coll):
         mock_collection = MagicMock()
         mock_collection.find_one.return_value = {
@@ -234,6 +252,24 @@ class TestPipelineLogger:
         update = mock_collection.update_one.call_args[0][1]["$set"]
         assert update["status"] == "failed"
         assert update["error"] == "Tavily API timeout"
+
+    @patch("polymarket_analyzer.db.pipeline_logger.get_agent_logs_collection")
+    def test_log_agent_error_naive_datetime(self, mock_coll):
+        """MongoDB returns naive datetimes; error duration calc must handle them."""
+        mock_collection = MagicMock()
+        mock_collection.find_one.return_value = {
+            "started_at": datetime(2026, 3, 13, 10, 0, 0),  # naive
+        }
+        mock_coll.return_value = mock_collection
+
+        pl = PipelineLogger("analysis-1")
+        pl.log_agent_error("researcher", "API timeout")
+
+        update = mock_collection.update_one.call_args[0][1]["$set"]
+        assert update["status"] == "failed"
+        assert update["error"] == "API timeout"
+        assert update["duration_ms"] is not None
+        assert update["duration_ms"] >= 0
 
     @patch("polymarket_analyzer.db.pipeline_logger.get_agent_logs_collection")
     def test_get_logs(self, mock_coll):
