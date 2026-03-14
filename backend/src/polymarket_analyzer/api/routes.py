@@ -1,0 +1,253 @@
+"""REST API endpoints for the Polymarket analyzer."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException
+from pydantic import BaseModel, Field
+
+from polymarket_analyzer.db.mongodb import (
+    complete_analysis,
+    create_analysis,
+    fail_analysis,
+    get_analysis,
+    list_analyses,
+    update_research_comparison,
+)
+from polymarket_analyzer.db.pipeline_logger import PipelineLogger
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+# --- Request/Response Models ---
+
+
+class AnalyzeRequest(BaseModel):
+    url: str = Field(description="Polymarket event URL")
+
+
+class AnalyzeResponse(BaseModel):
+    analysis_id: str
+    status: str
+
+
+class AnalysisListItem(BaseModel):
+    id: str = Field(alias="_id")
+    polymarket_url: str
+    status: str
+    created_at: str | None = None
+    execution_time_ms: int | None = None
+    market_data: dict | None = None
+
+    model_config = {"populate_by_name": True}
+
+
+# --- Background Pipeline Runner ---
+
+
+async def _run_pipeline_background(analysis_id: str, url: str) -> None:
+    """Run the full pipeline in the background and update MongoDB."""
+    pipeline_logger = PipelineLogger(analysis_id)
+
+    start_time = time.time()
+    try:
+        from polymarket_analyzer.graph import build_graph
+
+        graph = build_graph()
+
+        # Run the pipeline
+        result = await graph.ainvoke({"polymarket_url": url})
+
+        elapsed_ms = int((time.time() - start_time) * 1000)
+
+        # Log per-agent usage from the aggregated tavily_usage
+        for usage_entry in result.get("tavily_usage", []):
+            agent = usage_entry.get("agent", "unknown")
+            pipeline_logger.log_tavily_call(
+                agent_name=agent,
+                method=usage_entry.get("method", ""),
+                query_or_url=usage_entry.get("query_or_url", ""),
+                response_time_ms=usage_entry.get("response_time_ms", 0),
+                credits=usage_entry.get("credits", 0),
+                result_count=usage_entry.get("result_count", 0),
+            )
+
+        complete_analysis(analysis_id, result, elapsed_ms)
+        logger.info(
+            f"Analysis {analysis_id} completed in {elapsed_ms}ms"
+        )
+
+    except Exception as e:
+        elapsed_ms = int((time.time() - start_time) * 1000)
+        error_msg = f"Pipeline failed: {str(e)}"
+        fail_analysis(analysis_id, error_msg)
+        logger.exception(f"Analysis {analysis_id} failed: {e}")
+
+
+# --- Endpoints ---
+
+
+@router.post("/analyze", response_model=AnalyzeResponse)
+async def start_analysis(
+    request: AnalyzeRequest, background_tasks: BackgroundTasks
+):
+    """Start a new Polymarket analysis pipeline."""
+    # Validate URL
+    if "polymarket.com/event/" not in request.url:
+        raise HTTPException(
+            status_code=400,
+            detail="URL must be a Polymarket event URL (e.g., https://polymarket.com/event/...)",
+        )
+
+    # Create analysis document
+    analysis_id = str(uuid.uuid4())[:8]
+    create_analysis(request.url, analysis_id)
+
+    # Run pipeline in background
+    background_tasks.add_task(_run_pipeline_background, analysis_id, request.url)
+
+    return AnalyzeResponse(analysis_id=analysis_id, status="running")
+
+
+@router.get("/analysis/{analysis_id}")
+async def get_analysis_endpoint(analysis_id: str):
+    """Fetch a single analysis by ID."""
+    doc = get_analysis(analysis_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
+    # Convert _id to string for JSON serialization
+    doc["_id"] = str(doc["_id"])
+    # Convert datetime objects to ISO strings
+    for field in ("created_at", "completed_at"):
+        if doc.get(field):
+            doc[field] = doc[field].isoformat()
+    return doc
+
+
+@router.get("/analyses")
+async def list_analyses_endpoint(limit: int = 20, skip: int = 0):
+    """List analyses sorted by creation date (newest first)."""
+    docs = list_analyses(limit=limit, skip=skip)
+    for doc in docs:
+        doc["_id"] = str(doc["_id"])
+        for field in ("created_at", "completed_at"):
+            if doc.get(field):
+                doc[field] = doc[field].isoformat()
+    return docs
+
+
+@router.get("/analysis/{analysis_id}/logs")
+async def get_analysis_logs(analysis_id: str):
+    """Get execution logs for an analysis."""
+    doc = get_analysis(analysis_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
+    pipeline_logger = PipelineLogger(analysis_id)
+    logs = pipeline_logger.get_logs()
+
+    # Convert datetime objects in logs
+    for log in logs:
+        for field in ("started_at", "completed_at"):
+            if log.get(field):
+                log[field] = log[field].isoformat()
+        for call in log.get("tavily_calls", []):
+            if call.get("timestamp"):
+                call["timestamp"] = call["timestamp"].isoformat()
+        for call in log.get("llm_calls", []):
+            if call.get("timestamp"):
+                call["timestamp"] = call["timestamp"].isoformat()
+
+    return {"analysis_id": analysis_id, "logs": logs}
+
+
+@router.post("/analysis/{analysis_id}/compare")
+async def trigger_research_comparison(analysis_id: str):
+    """Trigger a Tavily Research API comparison for a completed analysis."""
+    doc = get_analysis(analysis_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    if doc.get("status") != "completed":
+        raise HTTPException(
+            status_code=400,
+            detail="Analysis must be completed before comparison",
+        )
+    if doc.get("tavily_research_result"):
+        return {
+            "status": "already_completed",
+            "result": doc["tavily_research_result"],
+            "sources": doc.get("tavily_research_sources", []),
+            "time_ms": doc.get("tavily_research_time_ms"),
+        }
+
+    # Run Research API
+    try:
+        from polymarket_analyzer.clients.tavily_client import get_sync_tavily
+
+        client = get_sync_tavily()
+        market_data = doc.get("market_data", {})
+        question = market_data.get("question", "")
+        probability = market_data.get("probability", 0)
+        end_date = market_data.get("end_date", "")
+
+        prompt = (
+            f'Analyze the prediction market question: "{question}". '
+            f"Current market probability: {probability:.0%}. "
+            f"Market closes: {end_date}. "
+            f"Research: latest news, expert analysis, key factors for/against, "
+            f"probability assessment."
+        )
+
+        start = time.time()
+        response = client.research(
+            query=prompt,
+            model="mini",
+            include_sources=True,
+        )
+
+        # Poll for completion
+        research_id = response.get("id")
+        if research_id:
+            for _ in range(60):  # Max 60 polls (~5 min)
+                await asyncio.sleep(5)
+                result = client.get_research(research_id)
+                if result.get("status") in ("completed", "failed"):
+                    break
+
+            elapsed_ms = int((time.time() - start) * 1000)
+
+            if result.get("status") == "completed":
+                research_result = result.get("report", "")
+                research_sources = result.get("sources", [])
+            else:
+                research_result = f"Research API failed: {result.get('error', 'unknown')}"
+                research_sources = []
+        else:
+            # Synchronous response (some SDK versions)
+            elapsed_ms = int((time.time() - start) * 1000)
+            research_result = response.get("report", response.get("content", str(response)))
+            research_sources = response.get("sources", [])
+
+        update_research_comparison(
+            analysis_id, research_result, research_sources, elapsed_ms
+        )
+
+        return {
+            "status": "completed",
+            "result": research_result,
+            "sources": research_sources,
+            "time_ms": elapsed_ms,
+        }
+
+    except Exception as e:
+        logger.exception(f"Research comparison failed for {analysis_id}")
+        error_msg = f"Research API error: {str(e)}"
+        update_research_comparison(analysis_id, error_msg, [], None)
+        raise HTTPException(status_code=500, detail=error_msg)
