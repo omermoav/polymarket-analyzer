@@ -84,6 +84,9 @@ async def analysis_progress(websocket: WebSocket, analysis_id: str):
 
             await asyncio.sleep(1.5)
 
+        # Give client time to process the final message before closing
+        await asyncio.sleep(1.0)
+
     except WebSocketDisconnect:
         logger.debug(f"WebSocket disconnected for analysis {analysis_id}")
     except Exception as e:

@@ -17,6 +17,8 @@ function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
+  const activeAnalysisIdRef = useRef<string | null>(null);
+  const hasTransitionedRef = useRef(false);
 
   // Clean up WebSocket on unmount
   useEffect(() => {
@@ -28,12 +30,47 @@ function App() {
     };
   }, []);
 
+  // Helper: transition to report view (idempotent)
+  const transitionToReport = useCallback((full: Analysis) => {
+    if (hasTransitionedRef.current) return;
+    hasTransitionedRef.current = true;
+    setAnalysis(full);
+    setView('report');
+    setRefreshTrigger((t) => t + 1);
+  }, []);
+
+  // Helper: poll for completed analysis (fallback when WebSocket closes)
+  const pollForResult = useCallback((analysisId: string, attempts = 0) => {
+    if (hasTransitionedRef.current || attempts >= 10) {
+      if (attempts >= 10 && !hasTransitionedRef.current) {
+        setError('Analysis timed out. Check history for results.');
+        setView('input');
+      }
+      return;
+    }
+    setTimeout(() => {
+      getAnalysis(analysisId)
+        .then((full) => {
+          if (full.status === 'completed' || full.status === 'failed') {
+            transitionToReport(full);
+          } else {
+            pollForResult(analysisId, attempts + 1);
+          }
+        })
+        .catch(() => {
+          pollForResult(analysisId, attempts + 1);
+        });
+    }, 3000);
+  }, [transitionToReport]);
+
   const handleSubmit = useCallback(async (url: string) => {
     setError(null);
     setIsSubmitting(true);
+    hasTransitionedRef.current = false;
 
     try {
       const response = await startAnalysis(url);
+      activeAnalysisIdRef.current = response.analysis_id;
       setProgress(null);
       setView('progress');
 
@@ -51,20 +88,32 @@ function App() {
           if (data.status === 'completed' || data.status === 'failed') {
             getAnalysis(response.analysis_id)
               .then((full) => {
-                setAnalysis(full);
-                setView('report');
-                setRefreshTrigger((t) => t + 1);
+                transitionToReport(full);
               })
               .catch((err) => {
-                setError(`Failed to load results: ${err.message}`);
-                setView('input');
+                if (!hasTransitionedRef.current) {
+                  setError(`Failed to load results: ${err.message}`);
+                  setView('input');
+                }
               });
           }
         },
         () => {
-          // WebSocket closed — if still in progress view, poll for result
-          if (wsRef.current) {
-            wsRef.current = null;
+          // WebSocket closed — poll for result as fallback
+          wsRef.current = null;
+          if (!hasTransitionedRef.current && activeAnalysisIdRef.current) {
+            // Try immediately first, then start polling
+            getAnalysis(activeAnalysisIdRef.current)
+              .then((full) => {
+                if (full.status === 'completed' || full.status === 'failed') {
+                  transitionToReport(full);
+                } else {
+                  pollForResult(activeAnalysisIdRef.current!);
+                }
+              })
+              .catch(() => {
+                pollForResult(activeAnalysisIdRef.current!);
+              });
           }
         },
       );
@@ -74,16 +123,17 @@ function App() {
     } finally {
       setIsSubmitting(false);
     }
-  }, []);
+  }, [transitionToReport, pollForResult]);
 
   const handleSelectHistory = useCallback(async (id: string) => {
     setError(null);
+    hasTransitionedRef.current = false;
     try {
       const full = await getAnalysis(id);
-      setAnalysis(full);
 
       if (full.status === 'running') {
         // Re-connect WebSocket for in-progress analysis
+        activeAnalysisIdRef.current = id;
         setProgress(null);
         setView('progress');
 
@@ -98,30 +148,44 @@ function App() {
             if (data.status === 'completed' || data.status === 'failed') {
               getAnalysis(id)
                 .then((updated) => {
-                  setAnalysis(updated);
-                  setView('report');
-                  setRefreshTrigger((t) => t + 1);
+                  transitionToReport(updated);
                 })
                 .catch(() => {});
             }
           },
           () => {
             wsRef.current = null;
+            if (!hasTransitionedRef.current && activeAnalysisIdRef.current) {
+              getAnalysis(activeAnalysisIdRef.current)
+                .then((updated) => {
+                  if (updated.status === 'completed' || updated.status === 'failed') {
+                    transitionToReport(updated);
+                  } else {
+                    pollForResult(activeAnalysisIdRef.current!);
+                  }
+                })
+                .catch(() => {
+                  pollForResult(activeAnalysisIdRef.current!);
+                });
+            }
           },
         );
       } else {
+        setAnalysis(full);
         setView('report');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load analysis');
     }
-  }, []);
+  }, [transitionToReport, pollForResult]);
 
   const handleNewAnalysis = useCallback(() => {
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
     }
+    hasTransitionedRef.current = true; // Prevent any pending polls from transitioning
+    activeAnalysisIdRef.current = null;
     setView('input');
     setAnalysis(null);
     setProgress(null);
