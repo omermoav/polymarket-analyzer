@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #6366f1;
+  --color-primary-dark: #4f46e5;
+  --color-primary-light: #818cf8;
+  --color-surface: #1e1e2e;
+  --color-surface-light: #2a2a3e;
+  --color-surface-lighter: #363652;
+  --color-accent-green: #22c55e;
+  --color-accent-red: #ef4444;
+  --color-accent-yellow: #eab308;
+  --color-accent-blue: #3b82f6;
+  --color-text-primary: #f1f5f9;
+  --color-text-secondary: #94a3b8;
+  --color-text-muted: #64748b;
+  --color-border: #334155;
+}
+
+body {
+  background-color: #0f0f1a;
+  color: var(--color-text-primary);
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  margin: 0;
+}
+
+/* Markdown content styling */
+.prose h1 { font-size: 1.5rem; font-weight: 700; margin: 1.5rem 0 0.75rem; }
+.prose h2 { font-size: 1.25rem; font-weight: 600; margin: 1.25rem 0 0.5rem; color: var(--color-primary-light); }
+.prose h3 { font-size: 1.1rem; font-weight: 600; margin: 1rem 0 0.5rem; }
+.prose p { margin: 0.5rem 0; line-height: 1.7; }
+.prose ul { list-style: disc; padding-left: 1.5rem; margin: 0.5rem 0; }
+.prose ol { list-style: decimal; padding-left: 1.5rem; margin: 0.5rem 0; }
+.prose li { margin: 0.25rem 0; line-height: 1.6; }
+.prose a { color: var(--color-primary-light); text-decoration: underline; }
+.prose strong { color: var(--color-text-primary); font-weight: 600; }
+.prose hr { border-color: var(--color-border); margin: 1.5rem 0; }
+.prose table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
+.prose th { text-align: left; padding: 0.5rem; border-bottom: 2px solid var(--color-border); font-weight: 600; }
+.prose td { padding: 0.5rem; border-bottom: 1px solid var(--color-border); }
+.prose blockquote { border-left: 3px solid var(--color-primary); padding-left: 1rem; margin: 0.75rem 0; color: var(--color-text-secondary); }
+.prose code { background: var(--color-surface-lighter); padding: 0.15rem 0.4rem; border-radius: 0.25rem; font-size: 0.9em; }
+.prose pre { background: var(--color-surface); padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin: 0.75rem 0; }
+.prose pre code { background: none; padding: 0; }
