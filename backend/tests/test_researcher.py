@@ -102,6 +102,9 @@ class TestParallelSearch:
         results, usage = await _parallel_search(["query1", "query2"], "week")
         assert len(results) == 6  # 3 results × 2 queries
         assert len(usage) == 2
+        # Verify request/response capture
+        assert "advanced" in usage[0]["request_args"]
+        assert "Election Update" in usage[0]["response_preview"]
 
     @pytest.mark.asyncio
     @patch("polymarket_analyzer.agents.researcher.get_async_tavily")

@@ -91,6 +91,61 @@ def format_sources_by_type(
     return sources
 
 
+def format_tavily_request(method: str, **kwargs) -> str:
+    """Format Tavily API request parameters as a readable JSON string.
+
+    Filters out include_usage (always True) and None values.
+    """
+    import json
+
+    # Remove internal params that aren't useful for display
+    params = {k: v for k, v in kwargs.items()
+              if v is not None and k != "include_usage"}
+    return json.dumps(params, indent=2, default=str)
+
+
+def format_tavily_response(method: str, result: dict) -> str:
+    """Format Tavily API response into a concise readable summary.
+
+    For search/extract/crawl: shows per-result title/URL/score/content excerpts.
+    For map: shows discovered URLs.
+    """
+    parts: list[str] = []
+
+    if method == "map":
+        urls = result.get("results", [])
+        parts.append(f"Discovered {len(urls)} URLs:")
+        for i, url in enumerate(urls[:30], 1):
+            parts.append(f"  [{i}] {url}")
+        return "\n".join(parts)
+
+    results = result.get("results", [])
+    failed = result.get("failed_results", [])
+    parts.append(f"{len(results)} results, {len(failed)} failed")
+
+    for i, r in enumerate(results, 1):
+        url = r.get("url", "")
+        title = r.get("title", "")
+        score = r.get("score")
+        content = r.get("raw_content", "") or r.get("content", "") or ""
+        excerpt = content[:300].replace("\n", " ") if content else "(empty)"
+
+        header = f"  [{i}] {title}" if title else f"  [{i}] {url}"
+        if score is not None:
+            header += f"  (score: {score:.2f})"
+        parts.append(header)
+        if title and url:
+            parts.append(f"      URL: {url}")
+        parts.append(f"      {excerpt}")
+
+    if failed:
+        parts.append(f"\n  Failed URLs:")
+        for f_item in failed:
+            parts.append(f"    - {f_item.get('url', '?')}: {f_item.get('error', 'unknown error')}")
+
+    return "\n".join(parts)
+
+
 def make_llm_usage(
     agent: str,
     purpose: str,

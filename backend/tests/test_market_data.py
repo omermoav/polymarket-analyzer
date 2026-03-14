@@ -113,6 +113,10 @@ class TestTavilyExtract:
         assert "Market page content" in content
         assert len(usage) == 1
         assert usage[0]["method"] == "extract"
+        # Verify request/response capture
+        assert "basic" in usage[0]["request_args"]
+        assert "test query" in usage[0]["request_args"]
+        assert "Market page content" in usage[0]["response_preview"]
 
     @pytest.mark.asyncio
     @patch("polymarket_analyzer.agents.market_data.get_sync_tavily")

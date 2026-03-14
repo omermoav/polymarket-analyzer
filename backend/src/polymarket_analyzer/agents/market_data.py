@@ -11,7 +11,13 @@ from polymarket_analyzer.clients.polymarket import fetch_event, parse_market_dat
 from polymarket_analyzer.clients.tavily_client import get_sync_tavily
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import MarketClassification, PipelineState, TavilyUsage
-from polymarket_analyzer.utils.helpers import extract_domain, extract_slug, make_llm_usage
+from polymarket_analyzer.utils.helpers import (
+    extract_domain,
+    extract_slug,
+    format_tavily_request,
+    format_tavily_response,
+    make_llm_usage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,15 +34,13 @@ async def _tavily_extract(
     usage: list[dict] = []
 
     # Try basic first (1 credit)
+    extract_kwargs_basic = dict(
+        urls=[url], extract_depth="basic", query=query,
+        chunks_per_source=5, timeout=settings.tavily_timeout,
+    )
     try:
         result = await asyncio.to_thread(
-            client.extract,
-            urls=[url],
-            extract_depth="basic",
-            query=query,
-            chunks_per_source=5,
-            include_usage=True,
-            timeout=settings.tavily_timeout,
+            client.extract, **extract_kwargs_basic, include_usage=True,
         )
         credits = result.get("usage", {}).get("extract_api_credits", 1)
         resp_time = int(result.get("response_time", 0) * 1000)
@@ -45,6 +49,8 @@ async def _tavily_extract(
                 agent=agent_name, method="extract", query_or_url=url,
                 credits=credits, response_time_ms=resp_time,
                 result_count=len(result.get("results", [])),
+                request_args=format_tavily_request("extract", **extract_kwargs_basic),
+                response_preview=format_tavily_response("extract", result),
             ).model_dump()
         )
 
@@ -58,15 +64,13 @@ async def _tavily_extract(
         logger.warning(f"Basic extract failed for {url}: {e}")
 
     # Fallback to advanced (2 credits)
+    extract_kwargs_adv = dict(
+        urls=[url], extract_depth="advanced", query=query,
+        chunks_per_source=5, timeout=settings.tavily_timeout,
+    )
     try:
         result = await asyncio.to_thread(
-            client.extract,
-            urls=[url],
-            extract_depth="advanced",
-            query=query,
-            chunks_per_source=5,
-            include_usage=True,
-            timeout=settings.tavily_timeout,
+            client.extract, **extract_kwargs_adv, include_usage=True,
         )
         credits = result.get("usage", {}).get("extract_api_credits", 2)
         resp_time = int(result.get("response_time", 0) * 1000)
@@ -75,6 +79,8 @@ async def _tavily_extract(
                 agent=agent_name, method="extract", query_or_url=url,
                 credits=credits, response_time_ms=resp_time,
                 result_count=len(result.get("results", [])),
+                request_args=format_tavily_request("extract", **extract_kwargs_adv),
+                response_preview=format_tavily_response("extract", result),
             ).model_dump()
         )
 

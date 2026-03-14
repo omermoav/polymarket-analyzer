@@ -19,7 +19,11 @@ from urllib.parse import urlparse
 from polymarket_analyzer.clients.tavily_client import get_async_tavily, get_sync_tavily
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import DeepSource, PipelineState, TavilyUsage
-from polymarket_analyzer.utils.helpers import extract_domain
+from polymarket_analyzer.utils.helpers import (
+    extract_domain,
+    format_tavily_request,
+    format_tavily_response,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,16 +68,15 @@ async def _tavily_map(url: str, question: str) -> tuple[list[str], list[dict]]:
     client = get_sync_tavily()
     usage: list[dict] = []
 
+    map_kwargs = dict(
+        url=url,
+        instructions=f"Find pages related to: {question}",
+        limit=30, max_depth=2, max_breadth=20,
+        allow_external=False,
+    )
     try:
         result = await asyncio.to_thread(
-            client.map,
-            url=url,
-            instructions=f"Find pages related to: {question}",
-            limit=30,
-            max_depth=2,
-            max_breadth=20,
-            allow_external=False,
-            include_usage=True,
+            client.map, **map_kwargs, include_usage=True,
         )
         credits = result.get("usage", {}).get("map_api_credits", 1)
         resp_time = int(result.get("response_time", 0) * 1000)
@@ -86,6 +89,8 @@ async def _tavily_map(url: str, question: str) -> tuple[list[str], list[dict]]:
                 credits=credits,
                 response_time_ms=resp_time,
                 result_count=len(urls),
+                request_args=format_tavily_request("map", **map_kwargs),
+                response_preview=format_tavily_response("map", result),
             ).model_dump()
         )
         return urls, usage
@@ -101,21 +106,19 @@ async def _tavily_crawl(
     client = get_sync_tavily()
     usage: list[dict] = []
 
+    crawl_kwargs = dict(
+        url=url,
+        instructions=(
+            f"Find information about: {question}, "
+            "including official statements, data, and resolution criteria"
+        ),
+        max_depth=1, limit=15, chunks_per_source=3,
+        allow_external=False, exclude_paths=EXCLUDED_PATHS,
+        extract_depth="basic",
+    )
     try:
         result = await asyncio.to_thread(
-            client.crawl,
-            url=url,
-            instructions=(
-                f"Find information about: {question}, "
-                "including official statements, data, and resolution criteria"
-            ),
-            max_depth=1,
-            limit=15,
-            chunks_per_source=3,
-            allow_external=False,
-            exclude_paths=EXCLUDED_PATHS,
-            extract_depth="basic",
-            include_usage=True,
+            client.crawl, **crawl_kwargs, include_usage=True,
         )
         credits = result.get("usage", {}).get("crawl_api_credits", 3)
         resp_time = int(result.get("response_time", 0) * 1000)
@@ -128,6 +131,8 @@ async def _tavily_crawl(
                 credits=credits,
                 response_time_ms=resp_time,
                 result_count=len(pages),
+                request_args=format_tavily_request("crawl", **crawl_kwargs),
+                response_preview=format_tavily_response("crawl", result),
             ).model_dump()
         )
         return pages, usage
@@ -151,15 +156,13 @@ async def _tavily_extract(
     urls = urls[:20]
 
     # Try basic first
+    extract_kwargs_basic = dict(
+        urls=urls, extract_depth="basic", query=question,
+        chunks_per_source=3, timeout=settings.tavily_timeout,
+    )
     try:
         result = await asyncio.to_thread(
-            client.extract,
-            urls=urls,
-            extract_depth="basic",
-            query=question,
-            chunks_per_source=3,
-            include_usage=True,
-            timeout=settings.tavily_timeout,
+            client.extract, **extract_kwargs_basic, include_usage=True,
         )
         credits = result.get("usage", {}).get("extract_api_credits", len(urls))
         resp_time = int(result.get("response_time", 0) * 1000)
@@ -173,20 +176,20 @@ async def _tavily_extract(
                 credits=credits,
                 response_time_ms=resp_time,
                 result_count=len(results),
+                request_args=format_tavily_request("extract", **extract_kwargs_basic),
+                response_preview=format_tavily_response("extract", result),
             ).model_dump()
         )
 
         # Retry failed URLs with advanced
         if failed:
+            extract_kwargs_adv = dict(
+                urls=failed, extract_depth="advanced", query=question,
+                chunks_per_source=3, timeout=settings.tavily_timeout,
+            )
             try:
                 retry_result = await asyncio.to_thread(
-                    client.extract,
-                    urls=failed,
-                    extract_depth="advanced",
-                    query=question,
-                    chunks_per_source=3,
-                    include_usage=True,
-                    timeout=settings.tavily_timeout,
+                    client.extract, **extract_kwargs_adv, include_usage=True,
                 )
                 retry_credits = retry_result.get("usage", {}).get(
                     "extract_api_credits", len(failed) * 2
@@ -201,6 +204,8 @@ async def _tavily_extract(
                         credits=retry_credits,
                         response_time_ms=retry_time,
                         result_count=len(retry_results),
+                        request_args=format_tavily_request("extract", **extract_kwargs_adv),
+                        response_preview=format_tavily_response("extract", retry_result),
                     ).model_dump()
                 )
                 results.extend(retry_results)
@@ -220,13 +225,14 @@ async def _cross_platform_search(
     client = get_async_tavily()
     usage: list[dict] = []
 
+    search_kwargs = dict(
+        query=question, search_depth="advanced", topic="general",
+        max_results=5, include_domains=CROSS_PLATFORM_DOMAINS,
+    )
     try:
         response = await client.search(
-            question,
-            search_depth="advanced",
-            topic="general",
-            max_results=5,
-            include_domains=CROSS_PLATFORM_DOMAINS,
+            question, search_depth="advanced", topic="general",
+            max_results=5, include_domains=CROSS_PLATFORM_DOMAINS,
             include_usage=True,
         )
         results = response.get("results", [])
@@ -240,6 +246,8 @@ async def _cross_platform_search(
                 credits=credits,
                 response_time_ms=resp_time,
                 result_count=len(results),
+                request_args=format_tavily_request("search", **search_kwargs),
+                response_preview=format_tavily_response("search", response),
             ).model_dump()
         )
         # Filter by score >0.3
@@ -258,13 +266,16 @@ async def _authoritative_search(
     usage: list[dict] = []
     domains = CATEGORY_DOMAINS.get(category, DEFAULT_DOMAINS)
 
+    search_kwargs = dict(
+        query=question, search_depth="advanced",
+        topic=_topic_for_category(category),
+        max_results=10, include_domains=domains,
+    )
     try:
         response = await client.search(
-            question,
-            search_depth="advanced",
+            question, search_depth="advanced",
             topic=_topic_for_category(category),
-            max_results=10,
-            include_domains=domains,
+            max_results=10, include_domains=domains,
             include_usage=True,
         )
         results = response.get("results", [])
@@ -278,6 +289,8 @@ async def _authoritative_search(
                 credits=credits,
                 response_time_ms=resp_time,
                 result_count=len(results),
+                request_args=format_tavily_request("search", **search_kwargs),
+                response_preview=format_tavily_response("search", response),
             ).model_dump()
         )
         return results, usage

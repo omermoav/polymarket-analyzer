@@ -8,6 +8,8 @@ from polymarket_analyzer.utils.helpers import (
     format_articles_context,
     format_deep_sources_context,
     format_sources_by_type,
+    format_tavily_request,
+    format_tavily_response,
     make_llm_usage,
 )
 
@@ -173,3 +175,78 @@ class TestMakeLlmUsage:
         result = make_llm_usage("analyst", "evidence_inventory", mock_response, 400)
         assert result["input_tokens"] == 0
         assert result["output_tokens"] == 0
+
+
+class TestFormatTavilyRequest:
+    def test_formats_search_params(self):
+        result = format_tavily_request(
+            "search", query="test query", search_depth="advanced",
+            max_results=10, topic="news",
+        )
+        assert "test query" in result
+        assert "advanced" in result
+        assert "news" in result
+
+    def test_excludes_include_usage(self):
+        result = format_tavily_request(
+            "search", query="test", include_usage=True,
+        )
+        assert "include_usage" not in result
+
+    def test_excludes_none_values(self):
+        result = format_tavily_request(
+            "search", query="test", time_range=None,
+        )
+        assert "time_range" not in result
+
+    def test_extract_params(self):
+        result = format_tavily_request(
+            "extract", urls=["https://example.com"],
+            extract_depth="basic", query="test",
+        )
+        assert "example.com" in result
+        assert "basic" in result
+
+
+class TestFormatTavilyResponse:
+    def test_search_response(self):
+        response = {
+            "results": [
+                {"title": "Article A", "url": "https://a.com/1", "score": 0.9, "content": "Short content"},
+                {"title": "Article B", "url": "https://b.com/2", "score": 0.7, "content": "More content"},
+            ],
+            "failed_results": [],
+        }
+        result = format_tavily_response("search", response)
+        assert "2 results, 0 failed" in result
+        assert "Article A" in result
+        assert "0.90" in result
+        assert "Article B" in result
+
+    def test_map_response(self):
+        response = {
+            "results": ["https://a.com/1", "https://a.com/2", "https://a.com/3"],
+        }
+        result = format_tavily_response("map", response)
+        assert "Discovered 3 URLs" in result
+        assert "https://a.com/1" in result
+
+    def test_extract_with_failures(self):
+        response = {
+            "results": [
+                {"url": "https://ok.com/1", "raw_content": "Extracted text here"},
+            ],
+            "failed_results": [
+                {"url": "https://fail.com/2", "error": "timeout"},
+            ],
+        }
+        result = format_tavily_response("extract", response)
+        assert "1 results, 1 failed" in result
+        assert "Extracted text" in result
+        assert "fail.com" in result
+        assert "timeout" in result
+
+    def test_empty_response(self):
+        response = {"results": [], "failed_results": []}
+        result = format_tavily_response("search", response)
+        assert "0 results, 0 failed" in result

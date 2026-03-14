@@ -11,7 +11,11 @@ from polymarket_analyzer.clients.openai_client import get_openai
 from polymarket_analyzer.clients.tavily_client import get_async_tavily
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import Article, PipelineState, TavilyUsage
-from polymarket_analyzer.utils.helpers import make_llm_usage
+from polymarket_analyzer.utils.helpers import (
+    format_tavily_request,
+    format_tavily_response,
+    make_llm_usage,
+)
 from polymarket_analyzer.utils.filters import (
     deduplicate_by_domain,
     deduplicate_by_url,
@@ -101,6 +105,7 @@ async def _parallel_search(
         all_results.extend(results)
         credits = response.get("usage", {}).get("search_api_credits", 2)
         resp_time = int(response.get("response_time", 0) * 1000)
+        per_query_kwargs = {**search_kwargs, "query": query}
         usage.append(
             TavilyUsage(
                 agent="researcher",
@@ -109,6 +114,8 @@ async def _parallel_search(
                 credits=credits,
                 response_time_ms=resp_time,
                 result_count=len(results),
+                request_args=format_tavily_request("search", **per_query_kwargs),
+                response_preview=format_tavily_response("search", response),
             ).model_dump()
         )
 

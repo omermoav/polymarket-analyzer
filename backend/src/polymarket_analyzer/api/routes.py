@@ -79,6 +79,8 @@ async def _run_pipeline_background(analysis_id: str, url: str) -> None:
                 response_time_ms=usage_entry.get("response_time_ms", 0),
                 credits=usage_entry.get("credits", 0),
                 result_count=usage_entry.get("result_count", 0),
+                request_args=usage_entry.get("request_args", ""),
+                response_preview=usage_entry.get("response_preview", ""),
             )
 
         # Log per-agent LLM usage

@@ -107,6 +107,8 @@ class TavilyUsage(BaseModel):
     credits: int = 0
     response_time_ms: int = 0
     result_count: int = 0
+    request_args: str = Field(default="", description="JSON of request parameters sent to Tavily")
+    response_preview: str = Field(default="", description="Formatted summary of the response")
 
 
 # --- Pipeline State ---

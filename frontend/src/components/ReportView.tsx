@@ -4,13 +4,105 @@ import remarkGfm from 'remark-gfm';
 import {
   TrendingUp, TrendingDown, Minus, Download, BarChart3, ChevronDown,
   ChevronRight, FileText, Zap, ArrowLeft, Brain, Eye, EyeOff,
+  Database, Globe, Layers, Search,
 } from 'lucide-react';
-import type { Analysis, LlmUsage } from '../types';
+import type { Analysis, LlmUsage, TavilyUsage } from '../types';
 
 interface ReportViewProps {
   analysis: Analysis;
   onNewAnalysis: () => void;
 }
+
+// --- Agent metadata for display ---
+
+const AGENT_ORDER = ['market_data', 'researcher', 'deep_source', 'analyst', 'report_writer'] as const;
+
+const AGENT_META: Record<string, {
+  label: string;
+  description: string;
+  step: string;
+  icon: typeof Database;
+  color: string;
+  badgeBg: string;
+  badgeText: string;
+}> = {
+  market_data: {
+    label: 'Market Data',
+    description: 'Fetch event data, extract pages, classify market',
+    step: 'Step 1',
+    icon: Database,
+    color: 'text-accent-blue',
+    badgeBg: 'bg-accent-blue/10',
+    badgeText: 'text-accent-blue',
+  },
+  researcher: {
+    label: 'Researcher',
+    description: 'Multi-angle news search with LLM verification',
+    step: 'Step 2 \u00b7 parallel',
+    icon: Globe,
+    color: 'text-accent-green',
+    badgeBg: 'bg-accent-green/10',
+    badgeText: 'text-accent-green',
+  },
+  deep_source: {
+    label: 'Deep Source',
+    description: 'Primary source investigation via map, crawl, extract',
+    step: 'Step 2 \u00b7 parallel',
+    icon: Layers,
+    color: 'text-accent-yellow',
+    badgeBg: 'bg-accent-yellow/10',
+    badgeText: 'text-accent-yellow',
+  },
+  analyst: {
+    label: 'Analyst',
+    description: 'Evidence synthesis, gap-fill, probability assessment',
+    step: 'Step 3',
+    icon: Brain,
+    color: 'text-purple-400',
+    badgeBg: 'bg-purple-500/10',
+    badgeText: 'text-purple-400',
+  },
+  report_writer: {
+    label: 'Report Writer',
+    description: 'Generate intelligence report from all evidence',
+    step: 'Step 4',
+    icon: FileText,
+    color: 'text-pink-400',
+    badgeBg: 'bg-pink-500/10',
+    badgeText: 'text-pink-400',
+  },
+};
+
+// --- Unified step type for interleaving Tavily + LLM calls ---
+
+type UnifiedStep =
+  | { type: 'tavily'; data: TavilyUsage }
+  | { type: 'llm'; data: LlmUsage };
+
+/** Interleave Tavily and LLM calls per agent in correct execution order. */
+function interleaveAgentCalls(
+  agentName: string,
+  tavilyCalls: TavilyUsage[],
+  llmCalls: LlmUsage[],
+): UnifiedStep[] {
+  // Analyst: gap_check LLM → gap-fill Tavily → evidence_inventory LLM → probability_assessment LLM
+  if (agentName === 'analyst') {
+    const steps: UnifiedStep[] = [];
+    const gapCheck = llmCalls.find(c => c.purpose === 'gap_check');
+    const otherLlm = llmCalls.filter(c => c.purpose !== 'gap_check');
+    if (gapCheck) steps.push({ type: 'llm', data: gapCheck });
+    steps.push(...tavilyCalls.map(t => ({ type: 'tavily' as const, data: t })));
+    steps.push(...otherLlm.map(l => ({ type: 'llm' as const, data: l })));
+    return steps;
+  }
+  // Default: all Tavily calls first, then all LLM calls (correct for market_data, researcher, deep_source, report_writer)
+  return [
+    ...tavilyCalls.map(t => ({ type: 'tavily' as const, data: t })),
+    ...llmCalls.map(l => ({ type: 'llm' as const, data: l })),
+  ];
+}
+
+// --- Sub-components ---
 
 function ProbabilityHero({ analysis }: { analysis: Analysis }) {
   const assessment = analysis.assessment;
@@ -70,7 +162,8 @@ function ProbabilityHero({ analysis }: { analysis: Analysis }) {
   );
 }
 
-function LlmCallCard({ call, index }: { call: LlmUsage; index: number }) {
+/** Expandable prompt/response detail for an LLM call. */
+function LlmDetail({ call }: { call: LlmUsage }) {
   const [expanded, setExpanded] = useState(false);
   const hasDetails = call.prompt || call.response_text;
 
@@ -78,29 +171,28 @@ function LlmCallCard({ call, index }: { call: LlmUsage; index: number }) {
     <div className="rounded-lg border border-border/50 overflow-hidden">
       <button
         onClick={() => hasDetails && setExpanded(!expanded)}
-        className={`w-full flex items-center justify-between p-3 text-left text-sm
+        className={`w-full flex items-center justify-between px-3 py-2 text-left text-sm
           ${hasDetails ? 'hover:bg-surface-lighter cursor-pointer' : 'cursor-default'}
-          ${expanded ? 'bg-surface-lighter' : 'bg-surface-light'} transition-colors`}
+          ${expanded ? 'bg-surface-lighter' : ''} transition-colors`}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="text-text-muted text-xs w-5 shrink-0">#{index + 1}</span>
-          <span className="text-text-secondary shrink-0">{call.agent}</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <Brain className="w-3.5 h-3.5 text-purple-400 shrink-0" />
           <span className="px-2 py-0.5 rounded text-xs font-medium bg-purple-500/20 text-purple-400 shrink-0">
             {call.purpose}
           </span>
-          <span className="text-text-muted shrink-0">{call.model || '-'}</span>
+          <span className="text-text-muted text-xs shrink-0">{call.model || ''}</span>
         </div>
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
           <span className="text-text-muted text-xs">
             {call.response_time_ms ? `${(call.response_time_ms / 1000).toFixed(1)}s` : '-'}
           </span>
           <span className="text-text-muted text-xs">
-            {call.input_tokens.toLocaleString()} in / {call.output_tokens.toLocaleString()} out
+            {call.input_tokens.toLocaleString()}&thinsp;&#x2192;&thinsp;{call.output_tokens.toLocaleString()} tok
           </span>
           {hasDetails && (
             expanded
-              ? <EyeOff className="w-4 h-4 text-text-muted" />
-              : <Eye className="w-4 h-4 text-text-muted" />
+              ? <EyeOff className="w-3.5 h-3.5 text-text-muted" />
+              : <Eye className="w-3.5 h-3.5 text-text-muted" />
           )}
         </div>
       </button>
@@ -114,7 +206,7 @@ function LlmCallCard({ call, index }: { call: LlmUsage; index: number }) {
                 <span className="text-xs text-text-muted">{call.prompt.length.toLocaleString()} chars</span>
               </div>
               <pre className="text-xs text-text-secondary whitespace-pre-wrap break-words max-h-80 overflow-y-auto
-                             bg-surface-light rounded p-3 font-mono leading-relaxed">{call.prompt}</pre>
+                             bg-surface rounded p-3 font-mono leading-relaxed">{call.prompt}</pre>
             </div>
           )}
           {call.response_text && (
@@ -124,9 +216,142 @@ function LlmCallCard({ call, index }: { call: LlmUsage; index: number }) {
                 <span className="text-xs text-text-muted">{call.response_text.length.toLocaleString()} chars</span>
               </div>
               <pre className="text-xs text-text-secondary whitespace-pre-wrap break-words max-h-80 overflow-y-auto
-                             bg-surface-light rounded p-3 font-mono leading-relaxed">{call.response_text}</pre>
+                             bg-surface rounded p-3 font-mono leading-relaxed">{call.response_text}</pre>
             </div>
           )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Expandable row for a Tavily API call with request/response details. */
+function TavilyRow({ call }: { call: TavilyUsage }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasDetails = call.request_args || call.response_preview;
+
+  const methodColor =
+    call.method === 'search' ? 'bg-accent-blue/20 text-accent-blue' :
+    call.method === 'extract' ? 'bg-accent-green/20 text-accent-green' :
+    call.method === 'crawl' ? 'bg-accent-yellow/20 text-accent-yellow' :
+    'bg-primary/20 text-primary-light';
+
+  return (
+    <div className="rounded-lg border border-border/50 overflow-hidden">
+      <button
+        onClick={() => hasDetails && setExpanded(!expanded)}
+        className={`w-full flex items-center justify-between px-3 py-2 text-left text-sm
+          ${hasDetails ? 'hover:bg-surface-lighter cursor-pointer' : 'cursor-default'}
+          ${expanded ? 'bg-surface-lighter' : ''} transition-colors`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Zap className="w-3.5 h-3.5 text-accent-yellow shrink-0" />
+          <span className={`px-2 py-0.5 rounded text-xs font-medium shrink-0 ${methodColor}`}>
+            {call.method}
+          </span>
+          <span className="text-text-secondary truncate" title={call.query_or_url}>
+            {call.query_or_url.length > 55 ? call.query_or_url.slice(0, 55) + '...' : call.query_or_url}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-text-muted text-xs">
+            {call.response_time_ms ? `${(call.response_time_ms / 1000).toFixed(1)}s` : '-'}
+          </span>
+          <span className="text-text-muted text-xs">{call.credits}cr</span>
+          <span className="text-text-muted text-xs">{call.result_count} results</span>
+          {hasDetails && (
+            expanded
+              ? <EyeOff className="w-3.5 h-3.5 text-text-muted" />
+              : <Eye className="w-3.5 h-3.5 text-text-muted" />
+          )}
+        </div>
+      </button>
+
+      {expanded && hasDetails && (
+        <div className="border-t border-border/50 divide-y divide-border/30">
+          {call.request_args && (
+            <div className="p-3">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-xs font-medium text-accent-yellow px-1.5 py-0.5 rounded bg-accent-yellow/10">REQUEST</span>
+                <span className="text-xs text-text-muted">{call.request_args.length.toLocaleString()} chars</span>
+              </div>
+              <pre className="text-xs text-text-secondary whitespace-pre-wrap break-words max-h-60 overflow-y-auto
+                             bg-surface rounded p-3 font-mono leading-relaxed">{call.request_args}</pre>
+            </div>
+          )}
+          {call.response_preview && (
+            <div className="p-3">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="text-xs font-medium text-accent-green px-1.5 py-0.5 rounded bg-accent-green/10">RESPONSE</span>
+                <span className="text-xs text-text-muted">{call.response_preview.length.toLocaleString()} chars</span>
+              </div>
+              <pre className="text-xs text-text-secondary whitespace-pre-wrap break-words max-h-80 overflow-y-auto
+                             bg-surface rounded p-3 font-mono leading-relaxed">{call.response_preview}</pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One agent section in the execution log. */
+function AgentSection({ agentName, steps }: { agentName: string; steps: UnifiedStep[] }) {
+  const [isOpen, setIsOpen] = useState(true);
+  const meta = AGENT_META[agentName] || {
+    label: agentName,
+    description: '',
+    step: '',
+    icon: Search,
+    color: 'text-text-secondary',
+    badgeBg: 'bg-surface-lighter',
+    badgeText: 'text-text-muted',
+  };
+  const Icon = meta.icon;
+
+  const apiCalls = steps.filter(s => s.type === 'tavily');
+  const llmCalls = steps.filter(s => s.type === 'llm');
+  const totalCredits = apiCalls.reduce((sum, s) => sum + ((s.data as TavilyUsage).credits || 0), 0);
+  const totalTokens = llmCalls.reduce((sum, s) => {
+    const d = s.data as LlmUsage;
+    return sum + (d.input_tokens || 0) + (d.output_tokens || 0);
+  }, 0);
+
+  return (
+    <div className="rounded-lg border border-border/60 overflow-hidden">
+      {/* Agent header */}
+      <button
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-full flex items-center justify-between p-3 bg-surface-light hover:bg-surface-lighter transition-colors"
+      >
+        <div className="flex items-center gap-3">
+          <Icon className={`w-4.5 h-4.5 ${meta.color}`} />
+          <span className="font-medium text-sm text-text-primary">{meta.label}</span>
+          <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${meta.badgeBg} ${meta.badgeText}`}>
+            {meta.step}
+          </span>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-text-muted">
+            {apiCalls.length > 0 && `${apiCalls.length} API \u00b7 ${totalCredits}cr`}
+            {apiCalls.length > 0 && llmCalls.length > 0 && ' \u00b7 '}
+            {llmCalls.length > 0 && `${llmCalls.length} LLM \u00b7 ${totalTokens.toLocaleString()} tok`}
+          </span>
+          {isOpen ? <ChevronDown className="w-4 h-4 text-text-muted" /> : <ChevronRight className="w-4 h-4 text-text-muted" />}
+        </div>
+      </button>
+
+      {/* Agent description + steps */}
+      {isOpen && (
+        <div className="px-3 pb-3 pt-1 bg-surface">
+          <p className="text-xs text-text-muted mb-2 pl-1">{meta.description}</p>
+          <div className="space-y-1.5">
+            {steps.map((step, i) =>
+              step.type === 'tavily'
+                ? <TavilyRow key={`t-${i}`} call={step.data as TavilyUsage} />
+                : <LlmDetail key={`l-${i}`} call={step.data as LlmUsage} />
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -141,6 +366,33 @@ function ExecutionLog({ analysis }: { analysis: Analysis }) {
   const totalTokens = llmUsage.reduce((sum, u) => sum + (u.input_tokens || 0) + (u.output_tokens || 0), 0);
   const totalTime = analysis.execution_time_ms;
 
+  // Group calls by agent
+  const tavilyByAgent = new Map<string, TavilyUsage[]>();
+  for (const call of usage) {
+    const list = tavilyByAgent.get(call.agent) || [];
+    list.push(call);
+    tavilyByAgent.set(call.agent, list);
+  }
+  const llmByAgent = new Map<string, LlmUsage[]>();
+  for (const call of llmUsage) {
+    const list = llmByAgent.get(call.agent) || [];
+    list.push(call);
+    llmByAgent.set(call.agent, list);
+  }
+
+  // Build agent sections in pipeline order, then any unexpected agents
+  const allAgents = new Set([...tavilyByAgent.keys(), ...llmByAgent.keys()]);
+  const orderedAgents: string[] = [];
+  for (const name of AGENT_ORDER) {
+    if (allAgents.has(name)) {
+      orderedAgents.push(name);
+      allAgents.delete(name);
+    }
+  }
+  for (const name of allAgents) {
+    orderedAgents.push(name);
+  }
+
   return (
     <div className="mt-8 rounded-xl border border-border overflow-hidden">
       <button
@@ -151,80 +403,24 @@ function ExecutionLog({ analysis }: { analysis: Analysis }) {
           <FileText className="w-5 h-5 text-primary-light" />
           <span className="font-medium">Execution Log</span>
           <span className="text-sm text-text-muted">
-            {usage.length} API calls | {totalCredits} credits
-            {llmUsage.length > 0 ? ` | ${llmUsage.length} LLM calls | ${totalTokens.toLocaleString()} tokens` : ''}
-            {totalTime ? ` | ${(totalTime / 1000).toFixed(1)}s` : ''}
+            {usage.length} API calls \u00b7 {totalCredits} credits
+            {llmUsage.length > 0 ? ` \u00b7 ${llmUsage.length} LLM calls \u00b7 ${totalTokens.toLocaleString()} tokens` : ''}
+            {totalTime ? ` \u00b7 ${(totalTime / 1000).toFixed(1)}s` : ''}
           </span>
         </div>
         {isOpen ? <ChevronDown className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
       </button>
 
       {isOpen && (
-        <div className="p-4 bg-surface space-y-6">
-          {/* Tavily API Calls */}
-          <div>
-            <h4 className="text-sm font-medium text-text-secondary mb-2 flex items-center gap-2">
-              <Zap className="w-4 h-4 text-accent-yellow" />
-              Tavily API Calls ({usage.length})
-            </h4>
-            {usage.length === 0 ? (
-              <p className="text-sm text-text-muted">No API calls recorded.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-left text-text-muted border-b border-border">
-                      <th className="pb-2 pr-4">Agent</th>
-                      <th className="pb-2 pr-4">Method</th>
-                      <th className="pb-2 pr-4">Query/URL</th>
-                      <th className="pb-2 pr-4 text-right">Time</th>
-                      <th className="pb-2 pr-4 text-right">Credits</th>
-                      <th className="pb-2 text-right">Results</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {usage.map((u, i) => (
-                      <tr key={i} className="border-b border-border/50">
-                        <td className="py-2 pr-4 text-text-secondary">{u.agent}</td>
-                        <td className="py-2 pr-4">
-                          <span className={`px-2 py-0.5 rounded text-xs font-medium
-                            ${u.method === 'search' ? 'bg-accent-blue/20 text-accent-blue' :
-                              u.method === 'extract' ? 'bg-accent-green/20 text-accent-green' :
-                              u.method === 'crawl' ? 'bg-accent-yellow/20 text-accent-yellow' :
-                              'bg-primary/20 text-primary-light'}`}>
-                            {u.method}
-                          </span>
-                        </td>
-                        <td className="py-2 pr-4 text-text-secondary truncate max-w-xs" title={u.query_or_url}>
-                          {u.query_or_url.length > 60 ? u.query_or_url.slice(0, 60) + '...' : u.query_or_url}
-                        </td>
-                        <td className="py-2 pr-4 text-right text-text-muted">
-                          {u.response_time_ms ? `${(u.response_time_ms / 1000).toFixed(1)}s` : '-'}
-                        </td>
-                        <td className="py-2 pr-4 text-right">{u.credits}</td>
-                        <td className="py-2 text-right">{u.result_count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* LLM Calls */}
-          {llmUsage.length > 0 && (
-            <div>
-              <h4 className="text-sm font-medium text-text-secondary mb-2 flex items-center gap-2">
-                <Brain className="w-4 h-4 text-purple-400" />
-                LLM Calls ({llmUsage.length})
-              </h4>
-              <div className="space-y-2">
-                {llmUsage.map((u, i) => (
-                  <LlmCallCard key={i} call={u} index={i} />
-                ))}
-              </div>
-            </div>
-          )}
+        <div className="p-4 bg-surface space-y-3">
+          {orderedAgents.map(agentName => {
+            const steps = interleaveAgentCalls(
+              agentName,
+              tavilyByAgent.get(agentName) || [],
+              llmByAgent.get(agentName) || [],
+            );
+            return <AgentSection key={agentName} agentName={agentName} steps={steps} />;
+          })}
 
           {analysis.errors && analysis.errors.length > 0 && (
             <div className="p-3 rounded-lg bg-accent-red/10 border border-accent-red/20">

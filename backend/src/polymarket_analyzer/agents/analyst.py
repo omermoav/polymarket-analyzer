@@ -24,6 +24,8 @@ from polymarket_analyzer.state import (
 from polymarket_analyzer.utils.helpers import (
     format_articles_context,
     format_deep_sources_context,
+    format_tavily_request,
+    format_tavily_response,
     make_llm_usage,
 )
 
@@ -94,13 +96,16 @@ async def _gap_fill(
     client = get_async_tavily()
     usage: list[dict] = []
 
+    search_kwargs = dict(
+        query=query, search_depth="advanced",
+        topic=_topic_for_category(category),
+        max_results=5, chunks_per_source=3,
+    )
     try:
         response = await client.search(
-            query,
-            search_depth="advanced",
+            query, search_depth="advanced",
             topic=_topic_for_category(category),
-            max_results=5,
-            chunks_per_source=3,
+            max_results=5, chunks_per_source=3,
             include_usage=True,
         )
         results = response.get("results", [])
@@ -114,6 +119,8 @@ async def _gap_fill(
                 credits=credits,
                 response_time_ms=resp_time,
                 result_count=len(results),
+                request_args=format_tavily_request("search", **search_kwargs),
+                response_preview=format_tavily_response("search", response),
             ).model_dump()
         )
         return results, usage

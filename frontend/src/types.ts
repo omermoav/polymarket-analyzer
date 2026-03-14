@@ -84,6 +84,8 @@ export interface TavilyUsage {
   credits: number;
   response_time_ms: number;
   result_count: number;
+  request_args: string;
+  response_preview: string;
 }
 
 export interface LlmUsage {

@@ -47,6 +47,8 @@ class PipelineLogger:
         response_time_ms: int = 0,
         credits: int = 0,
         result_count: int = 0,
+        request_args: str = "",
+        response_preview: str = "",
     ) -> None:
         """Append a Tavily API call record to the agent's log."""
         call = {
@@ -55,6 +57,8 @@ class PipelineLogger:
             "response_time_ms": response_time_ms,
             "credits": credits,
             "result_count": result_count,
+            "request_args": request_args,
+            "response_preview": response_preview,
             "timestamp": datetime.now(timezone.utc),
         }
         self._collection.update_one(
