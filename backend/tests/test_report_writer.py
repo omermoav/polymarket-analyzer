@@ -135,6 +135,22 @@ class TestBuildReportContext:
         assert "A" * 500 in context
         assert "A" * 501 not in context
 
+    def test_includes_source_index(self):
+        state = _base_state()
+        context = _build_report_context(state)
+        assert "## Source Index" in context
+        # Articles numbered first
+        assert "[1] News Article" in context
+        assert "[2] Second Article" in context
+        # Deep sources numbered after articles
+        assert "[3] Resolution authority" in context
+        # Cross-platform numbered after deep sources
+        assert "[4] Cross-platform" in context
+
+    def test_source_index_empty_state(self):
+        context = _build_report_context({})
+        assert "Source Index" not in context
+
 
 # --- _generate_report_llm ---
 
@@ -269,6 +285,15 @@ class TestGenerateReportTemplate:
         assert "## Sources" in report
         assert "News Article" in report
         assert "official.gov" in report
+
+    def test_sources_are_numbered(self):
+        state = _base_state()
+        report = _generate_report_template(state)
+        # News articles numbered 1, 2
+        assert "**[1]**" in report
+        assert "**[2]**" in report
+        # Deep sources continue numbering from 3
+        assert "**[3]**" in report
 
     def test_includes_disclaimer(self):
         state = _base_state()

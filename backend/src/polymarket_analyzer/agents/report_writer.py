@@ -70,6 +70,30 @@ Contradictions: {json.dumps(evidence_inventory.get("contradictions", []), indent
     parts.append(f"## Deep Sources ({len(deep_sources)} found) + Cross-Platform ({len(cross_platform)} found)")
     parts.append(format_deep_sources_context(all_deep[:10]))
 
+    # Source Index — numbered list for inline citations
+    source_lines = []
+    idx = 1
+    for article in articles[:15]:
+        title = article.get("title", "Untitled")
+        url = article.get("url", "")
+        if url:
+            source_lines.append(f"[{idx}] {title} — {url}")
+            idx += 1
+    for ds in deep_sources[:10]:
+        url = ds.get("url", "")
+        note = ds.get("relevance_note", "") or url
+        if url:
+            source_lines.append(f"[{idx}] {note[:80]} — {url}")
+            idx += 1
+    for cp in cross_platform[:5]:
+        url = cp.get("url", "")
+        note = cp.get("relevance_note", "") or url
+        if url:
+            source_lines.append(f"[{idx}] {note[:80]} — {url}")
+            idx += 1
+    if source_lines:
+        parts.append("## Source Index\n" + "\n".join(source_lines))
+
     return "\n\n".join(parts)
 
 
@@ -118,13 +142,16 @@ How other prediction markets price this question (if data available).
 Key uncertainties and what could change the outcome.
 
 ## Sources
-All cited URLs grouped by type.
+Numbered list of all cited sources. Use the numbers from the Source Index.
+Format each as: **[N]** [Title](URL)
 
 ---
 *Disclaimer: This analysis is for informational purposes only and does not constitute financial or investment advice.*
 
 Requirements:
 - Use markdown formatting (headers, bullets, bold)
+- Use numbered inline citations like [1], [2] from the Source Index when referencing evidence
+- In the Sources section, list all cited sources numbered to match inline citations
 - Be specific and cite evidence
 - Keep it concise but comprehensive
 - Market question: {question}"""
@@ -225,15 +252,22 @@ Analysis of this prediction market based on {len(articles)} news articles and {l
         sections.append("")
 
     sections.append("## Sources\n")
+    source_num = 1
     if articles:
         sections.append("**News:**")
         for a in articles[:10]:
-            sections.append(f"- [{a.get('title', 'Untitled')}]({a.get('url', '')})")
+            title = a.get("title", "Untitled")
+            url = a.get("url", "")
+            sections.append(f"**[{source_num}]** [{title}]({url})")
+            source_num += 1
         sections.append("")
     if deep_sources:
         sections.append("**Deep Sources:**")
         for ds in deep_sources[:10]:
-            sections.append(f"- [{ds.get('url', '')}]({ds.get('url', '')})")
+            url = ds.get("url", "")
+            note = ds.get("relevance_note", "") or url
+            sections.append(f"**[{source_num}]** [{note[:80]}]({url})")
+            source_num += 1
         sections.append("")
 
     sections.append("---")
