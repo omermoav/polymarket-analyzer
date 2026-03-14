@@ -60,3 +60,7 @@ def create_app() -> FastAPI:
     app.include_router(ws_router)
 
     return app
+
+
+# Module-level instance for uvicorn (e.g., uvicorn polymarket_analyzer.api.app:app)
+app = create_app()
