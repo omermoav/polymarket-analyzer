@@ -105,6 +105,8 @@ class TavilyUsage(BaseModel):
     method: str = Field(description="search, extract, crawl, or map")
     query_or_url: str
     credits: int = 0
+    response_time_ms: int = 0
+    result_count: int = 0
 
 
 # --- Pipeline State ---

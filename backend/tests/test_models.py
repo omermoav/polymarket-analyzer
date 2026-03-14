@@ -211,6 +211,8 @@ class TestTavilyUsage:
         assert tu.agent == "researcher"
         assert tu.method == "search"
         assert tu.credits == 0  # default
+        assert tu.response_time_ms == 0  # default
+        assert tu.result_count == 0  # default
 
     def test_with_credits(self):
         tu = TavilyUsage(
@@ -218,8 +220,12 @@ class TestTavilyUsage:
             method="crawl",
             query_or_url="https://docs.example.com",
             credits=3,
+            response_time_ms=1500,
+            result_count=5,
         )
         assert tu.credits == 3
+        assert tu.response_time_ms == 1500
+        assert tu.result_count == 5
 
     def test_serialization(self):
         tu = TavilyUsage(
@@ -227,6 +233,8 @@ class TestTavilyUsage:
         )
         data = tu.model_dump()
         assert data["agent"] == "market_data"
+        assert "response_time_ms" in data
+        assert "result_count" in data
         assert data["credits"] == 0
 
 

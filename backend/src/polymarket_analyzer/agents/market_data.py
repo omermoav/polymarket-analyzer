@@ -27,46 +27,59 @@ async def _tavily_extract(
     client = get_sync_tavily()
     usage: list[dict] = []
 
-    # Try basic first
+    # Try basic first (1 credit)
     try:
         result = await asyncio.to_thread(
             client.extract,
             urls=[url],
             extract_depth="basic",
             query=query,
-            chunks_per_source=3,
+            chunks_per_source=5,
+            include_usage=True,
             timeout=settings.tavily_timeout,
         )
+        credits = result.get("usage", {}).get("extract_api_credits", 1)
+        resp_time = int(result.get("response_time", 0) * 1000)
         usage.append(
             TavilyUsage(
-                agent=agent_name, method="extract", query_or_url=url, credits=1
+                agent=agent_name, method="extract", query_or_url=url,
+                credits=credits, response_time_ms=resp_time,
+                result_count=len(result.get("results", [])),
             ).model_dump()
         )
 
-        if result.get("results"):
+        # Check if URL is in failed_results (best practice fallback check)
+        failed_urls = [f["url"] for f in result.get("failed_results", [])]
+        if url not in failed_urls and result.get("results"):
             content = result["results"][0].get("raw_content", "")
             if content:
                 return content, usage
     except Exception as e:
         logger.warning(f"Basic extract failed for {url}: {e}")
 
-    # Fallback to advanced
+    # Fallback to advanced (2 credits)
     try:
         result = await asyncio.to_thread(
             client.extract,
             urls=[url],
             extract_depth="advanced",
             query=query,
-            chunks_per_source=3,
+            chunks_per_source=5,
+            include_usage=True,
             timeout=settings.tavily_timeout,
         )
+        credits = result.get("usage", {}).get("extract_api_credits", 2)
+        resp_time = int(result.get("response_time", 0) * 1000)
         usage.append(
             TavilyUsage(
-                agent=agent_name, method="extract", query_or_url=url, credits=2
+                agent=agent_name, method="extract", query_or_url=url,
+                credits=credits, response_time_ms=resp_time,
+                result_count=len(result.get("results", [])),
             ).model_dump()
         )
 
-        if result.get("results"):
+        failed_urls = [f["url"] for f in result.get("failed_results", [])]
+        if url not in failed_urls and result.get("results"):
             return result["results"][0].get("raw_content", ""), usage
     except Exception as e:
         logger.warning(f"Advanced extract failed for {url}: {e}")
