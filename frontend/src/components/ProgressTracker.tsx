@@ -1,5 +1,5 @@
 import { CheckCircle2, XCircle, Loader2, Clock, Circle } from 'lucide-react';
-import type { ProgressUpdate } from '../types';
+import type { ProgressUpdate, AgentProgress } from '../types';
 
 interface ProgressTrackerProps {
   progress: ProgressUpdate | null;
@@ -14,6 +14,48 @@ const AGENT_INFO: Record<string, { label: string; description: string }> = {
 };
 
 const AGENT_ORDER = ['market_data', 'researcher', 'deep_source', 'analyst', 'report_writer'];
+
+/**
+ * Infer whether a "pending" agent should display as "started" based on the
+ * pipeline DAG flow. This covers the timing gap between one agent completing
+ * and the next agent's log_agent_start() being written to MongoDB.
+ *
+ * DAG: market_data → [researcher | deep_source] (parallel) → analyst → report_writer
+ */
+function inferDisplayStatus(
+  agentName: string,
+  agents: Record<string, AgentProgress>,
+  pipelineStatus: string,
+): string {
+  const agent = agents[agentName];
+  if (!agent) return 'pending';
+
+  // If the agent already has a real status from the backend, use it
+  if (agent.status !== 'pending') return agent.status;
+
+  // Only infer "started" when the pipeline is still running
+  if (pipelineStatus !== 'running') return 'pending';
+
+  const done = (name: string) => {
+    const s = agents[name]?.status;
+    return s === 'completed' || s === 'failed';
+  };
+
+  switch (agentName) {
+    case 'market_data':
+      // First agent — if pipeline is running and it's still pending, it's about to start
+      return 'started';
+    case 'researcher':
+    case 'deep_source':
+      return done('market_data') ? 'started' : 'pending';
+    case 'analyst':
+      return done('researcher') && done('deep_source') ? 'started' : 'pending';
+    case 'report_writer':
+      return done('analyst') ? 'started' : 'pending';
+    default:
+      return 'pending';
+  }
+}
 
 function StatusIcon({ status }: { status: string }) {
   switch (status) {
@@ -52,24 +94,26 @@ export function ProgressTracker({ progress }: ProgressTrackerProps) {
         const info = AGENT_INFO[agentName];
         if (!agent || !info) return null;
 
+        const displayStatus = inferDisplayStatus(agentName, progress.agents, progress.status);
+
         return (
           <div
             key={agentName}
             className={`flex items-center gap-4 p-4 rounded-xl border transition-all duration-300
-              ${agent.status === 'started'
+              ${displayStatus === 'started'
                 ? 'bg-surface-light border-primary/40 shadow-lg shadow-primary/5'
-                : agent.status === 'completed'
+                : displayStatus === 'completed'
                 ? 'bg-surface border-accent-green/20'
-                : agent.status === 'failed'
+                : displayStatus === 'failed'
                 ? 'bg-surface border-accent-red/20'
                 : 'bg-surface border-border opacity-60'
               }`}
           >
-            <StatusIcon status={agent.status} />
+            <StatusIcon status={displayStatus} />
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-medium text-text-primary">{info.label}</span>
-                {agent.status === 'started' && (
+                {displayStatus === 'started' && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-primary/20 text-primary-light">
                     Running
                   </span>

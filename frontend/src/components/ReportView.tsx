@@ -44,6 +44,13 @@ function ProbabilityHero({ analysis }: { analysis: Analysis }) {
             {confidence} confidence
           </span>
         </div>
+        <div className="mt-2 flex items-center gap-2">
+          {getDivergenceIcon()}
+          <span className="text-sm text-text-secondary">
+            {divergence < 0.01 ? 'Aligned with market' :
+              `${(divergence * 100).toFixed(0)}pp ${systemProb > marketProb ? 'above' : 'below'} market`}
+          </span>
+        </div>
       </div>
 
       {/* Market Probability */}
@@ -55,12 +62,8 @@ function ProbabilityHero({ analysis }: { analysis: Analysis }) {
         <div className="text-4xl font-bold text-text-primary">
           {(marketProb * 100).toFixed(0)}%
         </div>
-        <div className="mt-2 flex items-center gap-2">
-          {getDivergenceIcon()}
-          <span className="text-sm text-text-secondary">
-            {divergence < 0.01 ? 'Aligned' :
-              `${(divergence * 100).toFixed(0)}pp ${systemProb > marketProb ? 'above' : 'below'} market`}
-          </span>
+        <div className="mt-2">
+          <span className="text-sm text-text-muted">Polymarket live price</span>
         </div>
       </div>
     </div>
