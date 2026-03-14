@@ -117,6 +117,7 @@ class PipelineState(TypedDict):
 
     # Input
     polymarket_url: str
+    analysis_id: str  # Set by API routes for progress logging; empty for CLI
 
     # Market Data Agent
     slug: str

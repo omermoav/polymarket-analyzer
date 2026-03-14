@@ -6,6 +6,9 @@ Topology (fan-out/fan-in DAG):
 
 from __future__ import annotations
 
+import functools
+import logging
+
 from langgraph.graph import END, START, StateGraph
 
 from polymarket_analyzer.agents.analyst import analyst_agent
@@ -13,7 +16,79 @@ from polymarket_analyzer.agents.deep_source import deep_source_agent
 from polymarket_analyzer.agents.market_data import market_data_agent
 from polymarket_analyzer.agents.report_writer import report_writer_agent
 from polymarket_analyzer.agents.researcher import researcher_agent
+from polymarket_analyzer.db.pipeline_logger import PipelineLogger
 from polymarket_analyzer.state import PipelineState
+
+logger = logging.getLogger(__name__)
+
+
+def _make_summary(agent_name: str, result: dict) -> str:
+    """Build a short output summary from agent result for the progress UI."""
+    if agent_name == "market_data":
+        md = result.get("market_data", {})
+        q = md.get("question", "")
+        cat = result.get("classification", {}).get("category", "")
+        return f"{q[:80]}" + (f" ({cat})" if cat else "") if q else "Market data collected"
+    elif agent_name == "researcher":
+        count = len(result.get("articles", []))
+        return f"Found {count} relevant articles"
+    elif agent_name == "deep_source":
+        ds_count = len(result.get("deep_sources", []))
+        cp_count = len(result.get("cross_platform", []))
+        return f"{ds_count} deep sources, {cp_count} cross-platform"
+    elif agent_name == "analyst":
+        assessment = result.get("assessment", {})
+        prob = assessment.get("probability")
+        conf = assessment.get("confidence", "")
+        if prob is not None:
+            return f"Estimate: {prob:.0%} ({conf} confidence)"
+        return "Analysis complete"
+    elif agent_name == "report_writer":
+        report_len = len(result.get("report", ""))
+        return f"Report generated ({report_len:,} chars)"
+    return "Completed"
+
+
+def _wrap_agent(agent_name: str, agent_fn):
+    """Wrap an agent function with PipelineLogger start/complete/error calls."""
+
+    @functools.wraps(agent_fn)
+    async def wrapper(state: PipelineState) -> dict:
+        analysis_id = state.get("analysis_id", "")
+        pl = None
+
+        if analysis_id:
+            try:
+                pl = PipelineLogger(analysis_id)
+                pl.log_agent_start(agent_name)
+            except Exception as e:
+                logger.warning(f"Failed to log agent start for {agent_name}: {e}")
+                pl = None
+
+        try:
+            result = await agent_fn(state)
+
+            if pl:
+                try:
+                    summary = _make_summary(agent_name, result)
+                    errors = result.get("errors", [])
+                    if errors:
+                        summary += f" (with {len(errors)} warning(s))"
+                    pl.log_agent_complete(agent_name, summary)
+                except Exception as e:
+                    logger.warning(f"Failed to log agent complete for {agent_name}: {e}")
+
+            return result
+
+        except Exception as e:
+            if pl:
+                try:
+                    pl.log_agent_error(agent_name, str(e))
+                except Exception:
+                    pass
+            raise
+
+    return wrapper
 
 
 def build_graph() -> StateGraph:
@@ -23,12 +98,12 @@ def build_graph() -> StateGraph:
     """
     graph = StateGraph(PipelineState)
 
-    # Add agent nodes
-    graph.add_node("market_data", market_data_agent)
-    graph.add_node("researcher", researcher_agent)
-    graph.add_node("deep_source", deep_source_agent)
-    graph.add_node("analyst", analyst_agent)
-    graph.add_node("report_writer", report_writer_agent)
+    # Add agent nodes (wrapped with progress logging)
+    graph.add_node("market_data", _wrap_agent("market_data", market_data_agent))
+    graph.add_node("researcher", _wrap_agent("researcher", researcher_agent))
+    graph.add_node("deep_source", _wrap_agent("deep_source", deep_source_agent))
+    graph.add_node("analyst", _wrap_agent("analyst", analyst_agent))
+    graph.add_node("report_writer", _wrap_agent("report_writer", report_writer_agent))
 
     # Wire edges: START → market_data
     graph.add_edge(START, "market_data")

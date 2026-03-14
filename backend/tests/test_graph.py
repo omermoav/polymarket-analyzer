@@ -161,7 +161,7 @@ class TestGraphIntegration:
         }
 
         graph = build_graph()
-        result = await graph.ainvoke({"polymarket_url": "https://polymarket.com/event/test"})
+        result = await graph.ainvoke({"polymarket_url": "https://polymarket.com/event/test", "analysis_id": ""})
 
         # Verify final state has all expected fields
         assert result["slug"] == "test-event"
@@ -228,7 +228,7 @@ class TestGraphIntegration:
         }
 
         graph = build_graph()
-        result = await graph.ainvoke({"polymarket_url": "https://polymarket.com/event/test"})
+        result = await graph.ainvoke({"polymarket_url": "https://polymarket.com/event/test", "analysis_id": ""})
 
         # Errors from market_data, researcher, and deep_source should all be present
         assert "Market warning" in result["errors"]

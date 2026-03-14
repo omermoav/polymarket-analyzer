@@ -62,7 +62,10 @@ async def _run_pipeline_background(analysis_id: str, url: str) -> None:
         graph = build_graph()
 
         # Run the pipeline
-        result = await graph.ainvoke({"polymarket_url": url})
+        result = await graph.ainvoke({
+            "polymarket_url": url,
+            "analysis_id": analysis_id,
+        })
 
         elapsed_ms = int((time.time() - start_time) * 1000)
 

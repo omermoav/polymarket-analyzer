@@ -89,7 +89,7 @@ async def _run_pipeline(url: str, *, debug: bool = False) -> dict:
 
     start_time = time.time()
 
-    result = await graph.ainvoke({"polymarket_url": url})
+    result = await graph.ainvoke({"polymarket_url": url, "analysis_id": ""})
 
     elapsed = time.time() - start_time
     if debug:
