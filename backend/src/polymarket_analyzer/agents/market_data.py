@@ -213,8 +213,9 @@ async def market_data_agent(state: PipelineState) -> dict:
                 "llm_usage": [],
             }
 
-        # 3. Parse market data
-        market_data = parse_market_data(event)
+        # 3. Parse market data (select specific market if market_id provided)
+        selected_market_id = state.get("market_id", "")
+        market_data = parse_market_data(event, market_id=selected_market_id or None)
         question = market_data["question"]
 
         # 4. Tavily Extract on Polymarket page

@@ -4,10 +4,11 @@ import { UrlInput } from './components/UrlInput';
 import { ProgressTracker } from './components/ProgressTracker';
 import { ReportView } from './components/ReportView';
 import { AnalysisHistory } from './components/AnalysisHistory';
-import { startAnalysis, getAnalysis, connectWebSocket } from './api';
-import type { Analysis, ProgressUpdate } from './types';
+import { MarketSelector } from './components/MarketSelector';
+import { startAnalysis, getAnalysis, connectWebSocket, fetchEventMarkets } from './api';
+import type { Analysis, EventMarkets, ProgressUpdate } from './types';
 
-type View = 'input' | 'progress' | 'report';
+type View = 'input' | 'select' | 'progress' | 'report';
 
 function App() {
   const [view, setView] = useState<View>('input');
@@ -19,6 +20,10 @@ function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const activeAnalysisIdRef = useRef<string | null>(null);
   const hasTransitionedRef = useRef(false);
+
+  // Market selection state
+  const [pendingUrl, setPendingUrl] = useState<string>('');
+  const [eventMarkets, setEventMarkets] = useState<EventMarkets | null>(null);
 
   // Clean up WebSocket on unmount
   useEffect(() => {
@@ -63,67 +68,95 @@ function App() {
     }, 3000);
   }, [transitionToReport]);
 
+  // Start the pipeline for a given URL + optional marketId, then wire WebSocket
+  const launchPipeline = useCallback(async (url: string, marketId?: string) => {
+    hasTransitionedRef.current = false;
+
+    const response = await startAnalysis(url, marketId);
+    activeAnalysisIdRef.current = response.analysis_id;
+    setProgress(null);
+    setView('progress');
+
+    // Connect WebSocket for real-time progress
+    if (wsRef.current) {
+      wsRef.current.close();
+    }
+
+    wsRef.current = connectWebSocket(
+      response.analysis_id,
+      (data) => {
+        setProgress(data);
+
+        // When pipeline completes or fails, fetch full analysis
+        if (data.status === 'completed' || data.status === 'failed') {
+          getAnalysis(response.analysis_id)
+            .then((full) => {
+              transitionToReport(full);
+            })
+            .catch((err) => {
+              if (!hasTransitionedRef.current) {
+                setError(`Failed to load results: ${err.message}`);
+                setView('input');
+              }
+            });
+        }
+      },
+      () => {
+        // WebSocket closed — poll for result as fallback
+        wsRef.current = null;
+        if (!hasTransitionedRef.current && activeAnalysisIdRef.current) {
+          getAnalysis(activeAnalysisIdRef.current)
+            .then((full) => {
+              if (full.status === 'completed' || full.status === 'failed') {
+                transitionToReport(full);
+              } else {
+                pollForResult(activeAnalysisIdRef.current!);
+              }
+            })
+            .catch(() => {
+              pollForResult(activeAnalysisIdRef.current!);
+            });
+        }
+      },
+    );
+  }, [transitionToReport, pollForResult]);
+
+  // URL submission: fetch markets first, then decide flow
   const handleSubmit = useCallback(async (url: string) => {
     setError(null);
     setIsSubmitting(true);
-    hasTransitionedRef.current = false;
 
     try {
-      const response = await startAnalysis(url);
-      activeAnalysisIdRef.current = response.analysis_id;
-      setProgress(null);
-      setView('progress');
+      // Fetch available markets for this event
+      const eventData = await fetchEventMarkets(url);
+      setPendingUrl(url);
 
-      // Connect WebSocket for real-time progress
-      if (wsRef.current) {
-        wsRef.current.close();
+      if (eventData.markets.length <= 1) {
+        // Single market — go straight to pipeline
+        await launchPipeline(url, eventData.markets[0]?.market_id);
+      } else {
+        // Multiple markets — show selection UI
+        setEventMarkets(eventData);
+        setView('select');
       }
-
-      wsRef.current = connectWebSocket(
-        response.analysis_id,
-        (data) => {
-          setProgress(data);
-
-          // When pipeline completes or fails, fetch full analysis
-          if (data.status === 'completed' || data.status === 'failed') {
-            getAnalysis(response.analysis_id)
-              .then((full) => {
-                transitionToReport(full);
-              })
-              .catch((err) => {
-                if (!hasTransitionedRef.current) {
-                  setError(`Failed to load results: ${err.message}`);
-                  setView('input');
-                }
-              });
-          }
-        },
-        () => {
-          // WebSocket closed — poll for result as fallback
-          wsRef.current = null;
-          if (!hasTransitionedRef.current && activeAnalysisIdRef.current) {
-            // Try immediately first, then start polling
-            getAnalysis(activeAnalysisIdRef.current)
-              .then((full) => {
-                if (full.status === 'completed' || full.status === 'failed') {
-                  transitionToReport(full);
-                } else {
-                  pollForResult(activeAnalysisIdRef.current!);
-                }
-              })
-              .catch(() => {
-                pollForResult(activeAnalysisIdRef.current!);
-              });
-          }
-        },
-      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start analysis');
       setView('input');
     } finally {
       setIsSubmitting(false);
     }
-  }, [transitionToReport, pollForResult]);
+  }, [launchPipeline]);
+
+  // User selects a market from the selector
+  const handleMarketSelect = useCallback(async (marketId: string) => {
+    setError(null);
+    try {
+      await launchPipeline(pendingUrl, marketId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start analysis');
+      setView('input');
+    }
+  }, [pendingUrl, launchPipeline]);
 
   const handleSelectHistory = useCallback(async (id: string) => {
     setError(null);
@@ -190,6 +223,8 @@ function App() {
     setAnalysis(null);
     setProgress(null);
     setError(null);
+    setPendingUrl('');
+    setEventMarkets(null);
   }, []);
 
   return (
@@ -258,6 +293,17 @@ function App() {
             <div className="lg:w-80 shrink-0">
               <AnalysisHistory onSelect={handleSelectHistory} refreshTrigger={refreshTrigger} />
             </div>
+          </div>
+        )}
+
+        {view === 'select' && eventMarkets && (
+          <div className="py-8">
+            <MarketSelector
+              title={eventMarkets.title}
+              markets={eventMarkets.markets}
+              onSelect={handleMarketSelect}
+              onBack={handleNewAnalysis}
+            />
           </div>
         )}
 

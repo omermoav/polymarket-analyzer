@@ -122,3 +122,18 @@ export interface AnalyzeResponse {
   analysis_id: string;
   status: string;
 }
+
+export interface MarketOption {
+  market_id: string;
+  question: string;
+  probability: number;
+  volume: number;
+  outcomes: string[];
+  end_date: string;
+}
+
+export interface EventMarkets {
+  slug: string;
+  title: string;
+  markets: MarketOption[];
+}

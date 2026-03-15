@@ -30,6 +30,10 @@ router = APIRouter()
 
 class AnalyzeRequest(BaseModel):
     url: str = Field(description="Polymarket event URL")
+    market_id: str | None = Field(
+        default=None,
+        description="Optional: select a specific market in multi-market events",
+    )
 
 
 class AnalyzeResponse(BaseModel):
@@ -51,7 +55,9 @@ class AnalysisListItem(BaseModel):
 # --- Background Pipeline Runner ---
 
 
-async def _run_pipeline_background(analysis_id: str, url: str) -> None:
+async def _run_pipeline_background(
+    analysis_id: str, url: str, market_id: str = "",
+) -> None:
     """Run the full pipeline in the background and update MongoDB."""
     pipeline_logger = PipelineLogger(analysis_id)
 
@@ -65,6 +71,7 @@ async def _run_pipeline_background(analysis_id: str, url: str) -> None:
         result = await graph.ainvoke({
             "polymarket_url": url,
             "analysis_id": analysis_id,
+            "market_id": market_id,
         })
 
         elapsed_ms = int((time.time() - start_time) * 1000)
@@ -129,9 +136,43 @@ async def start_analysis(
     create_analysis(request.url, analysis_id)
 
     # Run pipeline in background
-    background_tasks.add_task(_run_pipeline_background, analysis_id, request.url)
+    background_tasks.add_task(
+        _run_pipeline_background, analysis_id, request.url, request.market_id or "",
+    )
 
     return AnalyzeResponse(analysis_id=analysis_id, status="running")
+
+
+@router.get("/event/markets")
+async def get_event_markets(url: str):
+    """Fetch all markets for a Polymarket event URL.
+
+    Returns a list of market summaries for the selection UI.
+    Single-market events return a list of one item.
+    """
+    from polymarket_analyzer.clients.polymarket import fetch_event, parse_all_markets
+    from polymarket_analyzer.utils.helpers import extract_slug
+
+    slug = extract_slug(url)
+    if not slug:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not extract event slug from URL",
+        )
+
+    event = await fetch_event(slug)
+    if not event:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No event found for slug: {slug}",
+        )
+
+    markets = parse_all_markets(event)
+    return {
+        "slug": slug,
+        "title": event.get("title", ""),
+        "markets": markets,
+    }
 
 
 @router.get("/analysis/{analysis_id}")
