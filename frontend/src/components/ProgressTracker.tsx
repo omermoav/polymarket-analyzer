@@ -10,17 +10,18 @@ const AGENT_INFO: Record<string, { label: string; description: string }> = {
   researcher: { label: 'Researcher', description: 'Searching news & analysis' },
   deep_source: { label: 'Deep Source', description: 'Investigating primary sources' },
   analyst: { label: 'Analyst', description: 'Synthesizing evidence & probability' },
+  enrichment: { label: 'Enrichment', description: 'Strengthening evidence (low confidence)' },
   report_writer: { label: 'Report Writer', description: 'Generating intelligence report' },
 };
 
-const AGENT_ORDER = ['market_data', 'researcher', 'deep_source', 'analyst', 'report_writer'];
+const AGENT_ORDER = ['market_data', 'researcher', 'deep_source', 'analyst', 'enrichment', 'report_writer'];
 
 /**
  * Infer whether a "pending" agent should display as "started" based on the
  * pipeline DAG flow. This covers the timing gap between one agent completing
  * and the next agent's log_agent_start() being written to MongoDB.
  *
- * DAG: market_data → [researcher | deep_source] (parallel) → analyst → report_writer
+ * DAG: market_data → [researcher | deep_source] (parallel) → analyst → {enrichment?} → report_writer
  */
 function inferDisplayStatus(
   agentName: string,
@@ -50,8 +51,12 @@ function inferDisplayStatus(
       return done('market_data') ? 'started' : 'pending';
     case 'analyst':
       return done('researcher') && done('deep_source') ? 'started' : 'pending';
-    case 'report_writer':
+    case 'enrichment':
+      // Enrichment only runs if analyst confidence is low; show as started once analyst is done
       return done('analyst') ? 'started' : 'pending';
+    case 'report_writer':
+      // Report writer starts after analyst (or enrichment if it ran)
+      return (done('analyst') && (!agents['enrichment'] || done('enrichment'))) ? 'started' : 'pending';
     default:
       return 'pending';
   }
@@ -92,7 +97,10 @@ export function ProgressTracker({ progress }: ProgressTrackerProps) {
       {AGENT_ORDER.map((agentName) => {
         const agent = progress.agents[agentName];
         const info = AGENT_INFO[agentName];
-        if (!agent || !info) return null;
+        if (!info) return null;
+        // Enrichment is conditional — only show if backend reports it
+        if (agentName === 'enrichment' && !agent) return null;
+        if (!agent) return null;
 
         const displayStatus = inferDisplayStatus(agentName, progress.agents, progress.status);
 

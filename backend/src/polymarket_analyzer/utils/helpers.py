@@ -65,28 +65,44 @@ def format_deep_sources_context(deep_sources: list[dict]) -> str:
 
 
 def format_sources_by_type(
-    articles: list[dict], deep_sources: list[dict]
+    articles: list[dict],
+    deep_sources: list[dict],
+    cross_platform: list[dict] | None = None,
 ) -> dict[str, list[str]]:
-    """Group all source URLs by type for the final report."""
+    """Group all source URLs by type for the final report.
+
+    Deduplicates URLs globally across all source types.
+    """
+    seen: set[str] = set()
     sources: dict[str, list[str]] = {
         "news": [],
         "deep_sources": [],
         "cross_platform": [],
     }
 
-    for article in articles:
+    # Apply same limits as the report Source Index (15/10/5) so the stored
+    # sources dict matches what the LLM had access to when writing the report.
+    for article in articles[:15]:
         url = article.get("url", "")
-        if url:
+        if url and url not in seen:
+            seen.add(url)
             sources["news"].append(url)
 
-    for ds in deep_sources:
+    for ds in deep_sources[:10]:
         url = ds.get("url", "")
-        if not url:
+        if not url or url in seen:
             continue
+        seen.add(url)
         if ds.get("source_type") == "cross_platform":
             sources["cross_platform"].append(url)
         else:
             sources["deep_sources"].append(url)
+
+    for cp in (cross_platform or [])[:5]:
+        url = cp.get("url", "")
+        if url and url not in seen:
+            seen.add(url)
+            sources["cross_platform"].append(url)
 
     return sources
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -166,3 +166,201 @@ class TestCompareEndpoint:
         response = client.post("/analysis/abc/compare")
         assert response.status_code == 200
         assert response.json()["status"] == "already_completed"
+
+    @patch("polymarket_analyzer.api.routes.update_research_comparison")
+    @patch("polymarket_analyzer.clients.tavily_client.get_sync_tavily")
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_successful_comparison(self, mock_get, mock_tavily_fn, mock_update, client):
+        """Full comparison flow: research() → poll → completed → stored."""
+        mock_get.return_value = {
+            "_id": "abc",
+            "status": "completed",
+            "market_data": {"question": "Will X?", "probability": 0.65, "end_date": "2026-06-01"},
+        }
+        mock_client = MagicMock()
+        mock_client.research.return_value = {"request_id": "req-123"}
+        mock_client.get_research.return_value = {
+            "status": "completed",
+            "content": "# Research Report\nFindings...",
+            "sources": [{"url": "https://source.com/1"}],
+        }
+        mock_tavily_fn.return_value = mock_client
+
+        response = client.post("/analysis/abc/compare")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "completed"
+        assert "Research Report" in data["result"]
+        assert len(data["sources"]) == 1
+        assert data["time_ms"] is not None
+        mock_update.assert_called_once()
+
+    @patch("polymarket_analyzer.api.routes.update_research_comparison")
+    @patch("polymarket_analyzer.clients.tavily_client.get_sync_tavily")
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_force_bypasses_cache(self, mock_get, mock_tavily_fn, mock_update, client):
+        """force=true should bypass cached result and run research again."""
+        mock_get.return_value = {
+            "_id": "abc",
+            "status": "completed",
+            "tavily_research_result": "Old result",
+            "tavily_research_sources": [],
+            "tavily_research_time_ms": 3000,
+            "market_data": {"question": "Q?", "probability": 0.5, "end_date": ""},
+        }
+        mock_client = MagicMock()
+        mock_client.research.return_value = {"request_id": "req-456"}
+        mock_client.get_research.return_value = {
+            "status": "completed",
+            "content": "New research result",
+            "sources": [],
+        }
+        mock_tavily_fn.return_value = mock_client
+
+        response = client.post("/analysis/abc/compare?force=true")
+
+        assert response.status_code == 200
+        assert response.json()["result"] == "New research result"
+        mock_client.research.assert_called_once()
+
+    @patch("polymarket_analyzer.clients.tavily_client.get_sync_tavily")
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_research_api_failure(self, mock_get, mock_tavily_fn, client):
+        """Research API raises exception → 500 response."""
+        mock_get.return_value = {
+            "_id": "abc",
+            "status": "completed",
+            "market_data": {"question": "Q?", "probability": 0.5, "end_date": ""},
+        }
+        mock_client = MagicMock()
+        mock_client.research.side_effect = Exception("API key invalid")
+        mock_tavily_fn.return_value = mock_client
+
+        response = client.post("/analysis/abc/compare")
+
+        assert response.status_code == 500
+        assert "API key invalid" in response.json()["detail"]
+
+    @patch("polymarket_analyzer.api.routes.create_analysis")
+    def test_analyze_with_market_id(self, mock_create, client):
+        """POST /analyze with market_id should be accepted."""
+        mock_create.return_value = {"_id": "test456"}
+
+        response = client.post(
+            "/analyze",
+            json={
+                "url": "https://polymarket.com/event/test-event",
+                "market_id": "market-abc-123",
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "running"
+
+
+# --- Workstream D1: Event Markets tests ---
+
+
+class TestEventMarkets:
+    @patch("polymarket_analyzer.clients.polymarket.parse_all_markets")
+    @patch("polymarket_analyzer.clients.polymarket.fetch_event")
+    @patch("polymarket_analyzer.utils.helpers.extract_slug")
+    def test_valid_url_returns_markets(self, mock_slug, mock_fetch, mock_parse, client):
+        mock_slug.return_value = "test-event"
+        mock_fetch.return_value = {"title": "Test Event", "markets": []}
+        mock_parse.return_value = [
+            {"market_id": "m1", "question": "Will X?", "probability": 0.65},
+        ]
+
+        response = client.get("/event/markets?url=https://polymarket.com/event/test-event")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["slug"] == "test-event"
+        assert data["title"] == "Test Event"
+        assert len(data["markets"]) == 1
+
+    @patch("polymarket_analyzer.utils.helpers.extract_slug")
+    def test_invalid_url_returns_400(self, mock_slug, client):
+        mock_slug.return_value = None
+
+        response = client.get("/event/markets?url=https://not-polymarket.com")
+
+        assert response.status_code == 400
+        assert "slug" in response.json()["detail"]
+
+    @patch("polymarket_analyzer.clients.polymarket.fetch_event")
+    @patch("polymarket_analyzer.utils.helpers.extract_slug")
+    def test_event_not_found_returns_404(self, mock_slug, mock_fetch, client):
+        mock_slug.return_value = "nonexistent-event"
+        mock_fetch.return_value = None
+
+        response = client.get("/event/markets?url=https://polymarket.com/event/nonexistent")
+
+        assert response.status_code == 404
+
+
+# --- Workstream E3: API error handling ---
+
+
+class TestApiErrorHandling:
+    @patch("polymarket_analyzer.clients.tavily_client.get_sync_tavily")
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_compare_research_no_request_id(self, mock_get, mock_tavily_fn, client):
+        """Research API returns response without request_id → 500."""
+        mock_get.return_value = {
+            "_id": "abc",
+            "status": "completed",
+            "market_data": {"question": "Q?", "probability": 0.5, "end_date": ""},
+        }
+        mock_client = MagicMock()
+        mock_client.research.return_value = {}  # No request_id
+        mock_tavily_fn.return_value = mock_client
+
+        response = client.post("/analysis/abc/compare")
+
+        assert response.status_code == 500
+        assert "request_id" in response.json()["detail"].lower() or "No request_id" in response.json()["detail"]
+
+    @patch("polymarket_analyzer.clients.polymarket.fetch_event")
+    @patch("polymarket_analyzer.utils.helpers.extract_slug")
+    def test_event_markets_fetch_exception(self, mock_slug, mock_fetch, client):
+        """fetch_event raises → 502 response."""
+        mock_slug.return_value = "test"
+        mock_fetch.side_effect = Exception("Connection refused")
+
+        response = client.get("/event/markets?url=https://polymarket.com/event/test")
+
+        assert response.status_code == 502
+        assert "Connection refused" in response.json()["detail"]
+
+
+# --- Workstream F2: API network resilience ---
+
+
+class TestApiNetworkResilience:
+    @patch("polymarket_analyzer.clients.polymarket.fetch_event")
+    @patch("polymarket_analyzer.utils.helpers.extract_slug")
+    def test_event_markets_polymarket_timeout(self, mock_slug, mock_fetch, client):
+        """fetch_event raises timeout → 502."""
+        import httpx
+        mock_slug.return_value = "test"
+        mock_fetch.side_effect = httpx.TimeoutException("Connection timed out")
+
+        response = client.get("/event/markets?url=https://polymarket.com/event/test")
+
+        assert response.status_code == 502
+
+    @patch("polymarket_analyzer.clients.polymarket.fetch_event")
+    @patch("polymarket_analyzer.utils.helpers.extract_slug")
+    def test_event_markets_polymarket_http_error(self, mock_slug, mock_fetch, client):
+        """fetch_event raises HTTP error → 502."""
+        import httpx
+        mock_slug.return_value = "test"
+        mock_request = httpx.Request("GET", "https://gamma-api.polymarket.com/events")
+        mock_response = httpx.Response(500, request=mock_request)
+        mock_fetch.side_effect = httpx.HTTPStatusError("Server error", request=mock_request, response=mock_response)
+
+        response = client.get("/event/markets?url=https://polymarket.com/event/test")
+
+        assert response.status_code == 502

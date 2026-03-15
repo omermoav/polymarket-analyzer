@@ -22,6 +22,7 @@ from polymarket_analyzer.state import (
     TavilyUsage,
 )
 from polymarket_analyzer.utils.helpers import (
+    extract_domain,
     format_articles_context,
     format_deep_sources_context,
     format_tavily_request,
@@ -99,13 +100,13 @@ async def _gap_fill(
     search_kwargs = dict(
         query=query, search_depth="advanced",
         topic=_topic_for_category(category),
-        max_results=5, chunks_per_source=3,
+        max_results=8, chunks_per_source=3,
     )
     try:
         response = await client.search(
             query, search_depth="advanced",
             topic=_topic_for_category(category),
-            max_results=5, chunks_per_source=3,
+            max_results=8, chunks_per_source=3,
             include_usage=True,
         )
         results = response.get("results", [])
@@ -151,7 +152,8 @@ NEWS ARTICLES:
 DEEP SOURCES:
 {deep_sources_ctx[:4000]}
 
-Categorize every piece of evidence into exactly one category:
+Categorize the most significant evidence into exactly one category each.
+Focus on the 5-10 most important items per category.
 
 1. verified_facts: Claims backed by credible, named sources with specific data points.
    Each item: {{"fact": "the claim", "source": "source URL or name"}}
@@ -288,6 +290,10 @@ async def analyst_agent(state: PipelineState) -> dict:
         deep_sources = state.get("deep_sources", [])
         cross_platform = state.get("cross_platform", [])
 
+        # Deduplicate: remove articles whose URLs already appear in deep_sources/cross_platform
+        deep_urls = {ds.get("url", "") for ds in deep_sources + cross_platform if ds.get("url")}
+        articles = [a for a in articles if a.get("url", "") not in deep_urls]
+
         # Combine deep_sources + cross_platform for context
         all_deep = deep_sources + cross_platform
 
@@ -315,7 +321,7 @@ async def analyst_agent(state: PipelineState) -> dict:
                         "title": r.get("title", "Gap fill result"),
                         "url": r.get("url", ""),
                         "content": r.get("content", ""),
-                        "source": r.get("url", "").split("/")[2] if r.get("url", "").startswith("http") else "unknown",
+                        "source": extract_domain(r.get("url", "")) or "unknown",
                         "score": r.get("score", 0),
                     }
                     for r in gap_results

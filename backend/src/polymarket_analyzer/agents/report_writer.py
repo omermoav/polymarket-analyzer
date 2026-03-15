@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from polymarket_analyzer.clients.openai_client import get_openai
 from polymarket_analyzer.config import get_settings
@@ -22,6 +23,95 @@ from polymarket_analyzer.utils.helpers import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _build_source_index(state: dict) -> dict[int, dict]:
+    """Build numbered source index mapping from pipeline state.
+
+    Returns {number: {"title": ..., "url": ...}} using same limits as the report
+    Source Index (15 articles, 10 deep_sources, 5 cross_platform).
+    """
+    articles = state.get("articles", [])
+    deep_sources = state.get("deep_sources", [])
+    cross_platform = state.get("cross_platform", [])
+
+    index: dict[int, dict] = {}
+    idx = 1
+    for article in articles[:15]:
+        url = article.get("url", "")
+        if url:
+            index[idx] = {"title": article.get("title", "Untitled"), "url": url}
+            idx += 1
+    for ds in deep_sources[:10]:
+        url = ds.get("url", "")
+        if url:
+            note = ds.get("relevance_note", "") or url
+            index[idx] = {"title": note[:80], "url": url}
+            idx += 1
+    for cp in cross_platform[:5]:
+        url = cp.get("url", "")
+        if url:
+            note = cp.get("relevance_note", "") or url
+            index[idx] = {"title": note[:80], "url": url}
+            idx += 1
+    return index
+
+
+def _fix_source_references(report: str, source_index: dict[int, dict]) -> str:
+    """Ensure all inline-cited [N] references appear in the Sources section.
+
+    The LLM sometimes cites sources like [6], [7] in the report body but
+    omits them from the ## Sources section. This post-processes the report
+    to append any missing entries from the source index.
+    """
+    # Split into body and Sources section
+    parts = re.split(r"^## Sources\s*$", report, maxsplit=1, flags=re.MULTILINE)
+    if len(parts) < 2:
+        return report
+
+    body = parts[0]
+    sources_section = parts[1]
+
+    # Find all [N] citations in body (not in Sources section)
+    cited = set(int(m) for m in re.findall(r"\[(\d+)\]", body))
+    # Find all [N] already listed in Sources section.
+    # Match both [N] format and N. numbered-list format (LLM sometimes uses either)
+    listed = set(int(m) for m in re.findall(r"\[(\d+)\]", sources_section))
+    listed.update(int(m) for m in re.findall(r"^\*{0,2}(\d+)[\.\)]\*{0,2}\s", sources_section, re.MULTILINE))
+
+    missing = cited - listed
+    if not missing:
+        return report
+
+    # Also extract URLs already present to avoid duplicate URLs
+    existing_urls = set(re.findall(r"\]\((https?://[^\)]+)\)", sources_section))
+
+    # Build lines for missing sources
+    additions = []
+    for n in sorted(missing):
+        if n in source_index:
+            s = source_index[n]
+            if s["url"] not in existing_urls:
+                additions.append(f"**[{n}]** [{s['title']}]({s['url']})")
+
+    if not additions:
+        return report
+
+    # Insert missing sources before the disclaimer (--- line)
+    disclaimer_match = re.search(r"\n---\s*\n", sources_section)
+    if disclaimer_match:
+        insert_pos = disclaimer_match.start()
+        sources_section = (
+            sources_section[:insert_pos].rstrip()
+            + "\n"
+            + "\n".join(additions)
+            + "\n"
+            + sources_section[insert_pos:]
+        )
+    else:
+        sources_section = sources_section.rstrip() + "\n" + "\n".join(additions) + "\n"
+
+    return body + "## Sources" + sources_section
 
 
 def _build_report_context(state: dict) -> str:
@@ -56,6 +146,13 @@ Bear Case: {json.dumps(assessment.get("key_factors", {}).get("bear_case", []))}
 Market Probability: {assessment.get("market_probability", 0):.1%}
 Divergence: {assessment.get("divergence_explanation", "")}""")
 
+    # Source Index — numbered list for inline citations (placed early so it
+    # is never lost to context truncation; the LLM must see all sources)
+    source_index = _build_source_index(state)
+    if source_index:
+        source_lines = [f"[{n}] {s['title']} — {s['url']}" for n, s in source_index.items()]
+        parts.append("## Source Index (CITE THESE)\n" + "\n".join(source_lines))
+
     # Evidence
     parts.append(f"""## Evidence Inventory
 Verified Facts: {json.dumps(evidence_inventory.get("verified_facts", []), indent=1)[:2000]}
@@ -70,30 +167,6 @@ Contradictions: {json.dumps(evidence_inventory.get("contradictions", []), indent
     all_deep = deep_sources + cross_platform
     parts.append(f"## Deep Sources ({len(deep_sources)} found) + Cross-Platform ({len(cross_platform)} found)")
     parts.append(format_deep_sources_context(all_deep[:10]))
-
-    # Source Index — numbered list for inline citations
-    source_lines = []
-    idx = 1
-    for article in articles[:15]:
-        title = article.get("title", "Untitled")
-        url = article.get("url", "")
-        if url:
-            source_lines.append(f"[{idx}] {title} — {url}")
-            idx += 1
-    for ds in deep_sources[:10]:
-        url = ds.get("url", "")
-        note = ds.get("relevance_note", "") or url
-        if url:
-            source_lines.append(f"[{idx}] {note[:80]} — {url}")
-            idx += 1
-    for cp in cross_platform[:5]:
-        url = cp.get("url", "")
-        note = cp.get("relevance_note", "") or url
-        if url:
-            source_lines.append(f"[{idx}] {note[:80]} — {url}")
-            idx += 1
-    if source_lines:
-        parts.append("## Source Index\n" + "\n".join(source_lines))
 
     return "\n\n".join(parts)
 
@@ -113,7 +186,7 @@ def _generate_report_llm(context: str, question: str) -> tuple[str, list[dict]]:
 Based on the following research data, write a comprehensive markdown report.
 
 RESEARCH DATA:
-{context[:8000]}
+{context[:16000]}
 
 Write the report with these exact sections:
 
@@ -148,7 +221,7 @@ How other prediction markets price this question (if data available).
 Key uncertainties and what could change the outcome.
 
 ## Sources
-Numbered list of all cited sources. Use the numbers from the Source Index.
+Numbered list of ALL cited sources. Use the numbers from the Source Index.
 Format each as: **[N]** [Title](URL)
 
 ---
@@ -156,8 +229,8 @@ Format each as: **[N]** [Title](URL)
 
 Requirements:
 - Use markdown formatting (headers, bullets, bold)
-- Use numbered inline citations like [1], [2] from the Source Index when referencing evidence
-- In the Sources section, list all cited sources numbered to match inline citations
+- IMPORTANT: Cite as many sources as possible from the Source Index using inline citations [1], [2], etc. Every factual claim, data point, or piece of evidence MUST have at least one inline citation. Aim to cite at least 8 different sources.
+- The Sources section MUST list every source you cited inline, using the exact format: **[N]** [Title](URL)
 - Be specific and cite evidence
 - Keep it concise but comprehensive
 - Market question: {question}"""
@@ -301,16 +374,21 @@ async def report_writer_agent(state: PipelineState) -> dict:
         context = _build_report_context(state)
 
         # Generate report via LLM
+        source_index = _build_source_index(state)
         llm_usage: list[dict] = []
         try:
             report, report_llm = _generate_report_llm(context, question)
             llm_usage.extend(report_llm)
+            # Fix missing source references: append any [N] cited in body
+            # but missing from the ## Sources section
+            report = _fix_source_references(report, source_index)
         except Exception as e:
             logger.warning(f"LLM report generation failed: {e}, using template")
             report = _generate_report_template(state)
 
         # Build sources index
-        sources = format_sources_by_type(articles, deep_sources)
+        cross_platform = state.get("cross_platform", [])
+        sources = format_sources_by_type(articles, deep_sources, cross_platform)
 
         return {
             "report": report,

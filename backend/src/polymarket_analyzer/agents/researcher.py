@@ -12,6 +12,7 @@ from polymarket_analyzer.clients.tavily_client import get_async_tavily
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import Article, PipelineState, TavilyUsage
 from polymarket_analyzer.utils.helpers import (
+    extract_domain,
     format_tavily_request,
     format_tavily_response,
     make_llm_usage,
@@ -123,7 +124,8 @@ async def _parallel_search(
 
 
 def _verify_relevance(
-    results: list[dict], question: str, max_to_verify: int = 10
+    results: list[dict], question: str, description: str = "",
+    max_to_verify: int = 20,
 ) -> tuple[list[dict], list[dict]]:
     """Use LLM to batch-verify relevance of top results.
 
@@ -141,11 +143,13 @@ def _verify_relevance(
     summaries = []
     for i, r in enumerate(to_verify):
         summaries.append(
-            f"[{i}] {r.get('title', 'Untitled')} — {r.get('content', '')[:300]}"
+            f"[{i}] {r.get('title', 'Untitled')} — {r.get('content', '')[:200]}"
         )
 
+    desc_line = f"\nDescription: {description[:300]}" if description else ""
+
     prompt = f"""Given this prediction market question:
-"{question}"
+"{question}"{desc_line}
 
 Rate the relevance of each search result below. Return a JSON object with
 an array of indices that ARE relevant to answering this question.
@@ -225,11 +229,12 @@ async def researcher_agent(state: PipelineState) -> dict:
         # 6. URL deduplication
         deduped_url = deduplicate_by_url(filtered)
 
-        # 7. Domain deduplication (max 3 per domain)
-        deduped_domain = deduplicate_by_domain(deduped_url, max_per_domain=3)
+        # 7. Domain deduplication (max 5 per domain)
+        deduped_domain = deduplicate_by_domain(deduped_url, max_per_domain=5)
 
         # 8. LLM relevance verification
-        verified, llm_usage = _verify_relevance(deduped_domain, question)
+        description = market_data.get("description", "")
+        verified, llm_usage = _verify_relevance(deduped_domain, question, description)
 
         # 9. Convert to Article models, cap at MAX_ARTICLES
         articles = []
@@ -239,7 +244,7 @@ async def researcher_agent(state: PipelineState) -> dict:
                     title=r.get("title", "Untitled"),
                     url=r.get("url", ""),
                     content=r.get("content", ""),
-                    source=r.get("url", "").split("/")[2] if r.get("url") else "unknown",
+                    source=extract_domain(r.get("url", "")) or "unknown",
                     score=r.get("score", 0.0),
                     published_date=r.get("published_date"),
                 )

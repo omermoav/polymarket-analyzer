@@ -128,6 +128,24 @@ class TestFormatSourcesByType:
         result = format_sources_by_type(articles, [])
         assert len(result["news"]) == 1
 
+    def test_includes_cross_platform_param(self):
+        articles = [{"url": "https://news.com/1"}]
+        cross_platform = [
+            {"url": "https://kalshi.com/q/1"},
+            {"url": "https://metaculus.com/q/2"},
+        ]
+        result = format_sources_by_type(articles, [], cross_platform)
+        assert len(result["cross_platform"]) == 2
+        assert len(result["news"]) == 1
+
+    def test_deduplicates_across_types(self):
+        articles = [{"url": "https://news.com/1"}]
+        deep_sources = [{"url": "https://news.com/1", "source_type": "resolution_source"}]
+        cross_platform = [{"url": "https://news.com/1"}]
+        result = format_sources_by_type(articles, deep_sources, cross_platform)
+        total = len(result["news"]) + len(result["deep_sources"]) + len(result["cross_platform"])
+        assert total == 1  # URL appears only once (in news, first seen)
+
 
 class TestMakeLlmUsage:
     def test_basic_fields(self):

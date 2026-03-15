@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     max_articles: int = 15
     max_deep_sources: int = 15
     tavily_timeout: float = 60.0
-    min_relevance_score: float = 0.5
+    min_relevance_score: float = 0.35
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

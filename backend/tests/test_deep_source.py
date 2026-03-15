@@ -691,3 +691,112 @@ class TestDeepSourceAgent:
         mock_auth.assert_called_once_with(
             "Will X happen by end of 2026?", "crypto"
         )
+
+
+# --- Workstream E5: Deep Source failure scenarios ---
+
+
+class TestDeepSourceFailures:
+    def _base_state(self, has_resolution=True) -> dict:
+        state = {
+            "polymarket_url": "https://polymarket.com/event/test",
+            "market_data": {
+                "question": "Will X happen by end of 2026?",
+                "end_date": "2026-12-31",
+            },
+            "classification": {
+                "category": "politics",
+                "has_resolution_source": has_resolution,
+                "resolution_domain": "resolution.gov" if has_resolution else None,
+            },
+        }
+        if has_resolution:
+            state["market_data"]["resolution_source_url"] = "https://resolution.gov/data"
+        else:
+            state["market_data"]["resolution_source_url"] = ""
+        return state
+
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.deep_source._cross_platform_search")
+    @patch("polymarket_analyzer.agents.deep_source._tavily_extract")
+    @patch("polymarket_analyzer.agents.deep_source._tavily_crawl")
+    @patch("polymarket_analyzer.agents.deep_source._tavily_map")
+    @patch("polymarket_analyzer.agents.deep_source._authoritative_search")
+    async def test_path_b_all_apis_return_empty(
+        self, mock_auth, mock_map, mock_crawl, mock_extract, mock_cross
+    ):
+        """Path B: auth returns results but map/crawl/extract all empty → no crash."""
+        mock_auth.return_value = (
+            [{"url": "https://apnews.com/1", "content": "AP", "score": 0.9}],
+            [{"method": "search"}],
+        )
+        mock_map.return_value = ([], [{"method": "map"}])
+        mock_crawl.return_value = ([], [{"method": "crawl"}])
+        mock_extract.return_value = ([], [{"method": "extract"}])
+        mock_cross.return_value = ([], [])
+
+        result = await deep_source_agent(self._base_state(has_resolution=False))
+        assert result["deep_sources"] == []
+        assert result["cross_platform"] == []
+        assert isinstance(result["errors"], list)
+        # Tavily usage should still be tracked
+        assert len(result["tavily_usage"]) >= 3
+
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.deep_source._cross_platform_search")
+    @patch("polymarket_analyzer.agents.deep_source._tavily_extract")
+    @patch("polymarket_analyzer.agents.deep_source._tavily_crawl")
+    @patch("polymarket_analyzer.agents.deep_source._tavily_map")
+    async def test_cross_platform_raises_triggers_top_level_catch(
+        self, mock_map, mock_crawl, mock_extract, mock_cross
+    ):
+        """Cross-platform raising an uncaught exception → top-level catch, agent doesn't crash."""
+        mock_map.return_value = (
+            ["https://resolution.gov/p1"],
+            [{"method": "map"}],
+        )
+        mock_crawl.return_value = (
+            [{"url": "https://resolution.gov/main", "raw_content": "Crawled"}],
+            [{"method": "crawl"}],
+        )
+        mock_extract.return_value = (
+            [{"url": "https://resolution.gov/p1", "raw_content": "Extracted"}],
+            [{"method": "extract"}],
+        )
+        mock_cross.side_effect = Exception("Unexpected cross-platform error")
+
+        result = await deep_source_agent(self._base_state(has_resolution=True))
+        # Top-level except catches → returns empty with error
+        assert len(result["errors"]) > 0
+        assert "error" in result["errors"][0].lower()
+
+
+# --- Workstream F3: Deep Source network failures ---
+
+
+class TestDeepSourceNetworkFailures:
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.deep_source.get_sync_tavily")
+    async def test_map_network_timeout(self, mock_tavily):
+        """Map raises TimeoutError → returns empty gracefully."""
+        mock_client = MagicMock()
+        mock_client.map.side_effect = TimeoutError("Connection timed out")
+        mock_tavily.return_value = mock_client
+
+        urls, usage = await _tavily_map("https://example.com", "question")
+        assert urls == []
+
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.deep_source.get_settings")
+    @patch("polymarket_analyzer.agents.deep_source.get_sync_tavily")
+    async def test_extract_network_failure(self, mock_tavily, mock_settings):
+        """Extract raises ConnectionError → returns empty gracefully."""
+        mock_settings.return_value = MagicMock(tavily_timeout=60.0)
+        mock_client = MagicMock()
+        mock_client.extract.side_effect = ConnectionError("Connection refused")
+        mock_tavily.return_value = mock_client
+
+        results, usage = await _tavily_extract(
+            ["https://example.com/1"], "question"
+        )
+        assert results == []

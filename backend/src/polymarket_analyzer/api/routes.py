@@ -160,7 +160,15 @@ async def get_event_markets(url: str):
             detail="Could not extract event slug from URL",
         )
 
-    event = await fetch_event(slug)
+    try:
+        event = await fetch_event(slug)
+    except Exception as e:
+        logger.exception(f"Failed to fetch event for slug: {slug}")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Failed to fetch event from Polymarket: {str(e)}",
+        )
+
     if not event:
         raise HTTPException(
             status_code=404,

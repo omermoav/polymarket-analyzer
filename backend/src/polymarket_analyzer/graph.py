@@ -1,7 +1,9 @@
 """LangGraph pipeline wiring for the Polymarket analyzer.
 
-Topology (fan-out/fan-in DAG):
-    START → market_data → [researcher | deep_source] (parallel) → analyst → report_writer → END
+Topology (fan-out/fan-in DAG with conditional enrichment):
+    START → market_data → [researcher | deep_source] (parallel) → analyst
+         → {confidence check} → enrichment (if low) → report_writer → END
+                              → report_writer (if sufficient) → END
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from langgraph.graph import END, START, StateGraph
 
 from polymarket_analyzer.agents.analyst import analyst_agent
 from polymarket_analyzer.agents.deep_source import deep_source_agent
+from polymarket_analyzer.agents.enrichment import enrichment_agent
 from polymarket_analyzer.agents.market_data import market_data_agent
 from polymarket_analyzer.agents.report_writer import report_writer_agent
 from polymarket_analyzer.agents.researcher import researcher_agent
@@ -43,6 +46,11 @@ def _make_summary(agent_name: str, result: dict) -> str:
         if prob is not None:
             return f"Estimate: {prob:.0%} ({conf} confidence)"
         return "Analysis complete"
+    elif agent_name == "enrichment":
+        new_articles = len(result.get("articles", [])) - len(result.get("_prev_articles", []))
+        assessment = result.get("assessment", {})
+        conf = assessment.get("confidence", "")
+        return f"Added evidence, confidence now {conf}" if conf else f"Added {new_articles} sources"
     elif agent_name == "report_writer":
         report_len = len(result.get("report", ""))
         return f"Report generated ({report_len:,} chars)"
@@ -91,8 +99,24 @@ def _wrap_agent(agent_name: str, agent_fn):
     return wrapper
 
 
+def _needs_enrichment(state: PipelineState) -> str:
+    """Route to enrichment if analyst confidence is low, otherwise to report_writer."""
+    assessment = state.get("assessment", {})
+    confidence = assessment.get("confidence", "low")
+    if confidence == "low":
+        logger.info("Low confidence detected — routing to enrichment")
+        return "enrichment"
+    return "report_writer"
+
+
 def build_graph() -> StateGraph:
-    """Build the LangGraph StateGraph with fan-out/fan-in topology.
+    """Build the LangGraph StateGraph with conditional enrichment.
+
+    Topology:
+        START → market_data → [researcher, deep_source] (parallel)
+             → analyst → {confidence check}
+                → enrichment (low) → report_writer → END
+                → report_writer (medium/high) → END
 
     Returns the compiled graph ready for invocation.
     """
@@ -103,6 +127,7 @@ def build_graph() -> StateGraph:
     graph.add_node("researcher", _wrap_agent("researcher", researcher_agent))
     graph.add_node("deep_source", _wrap_agent("deep_source", deep_source_agent))
     graph.add_node("analyst", _wrap_agent("analyst", analyst_agent))
+    graph.add_node("enrichment", _wrap_agent("enrichment", enrichment_agent))
     graph.add_node("report_writer", _wrap_agent("report_writer", report_writer_agent))
 
     # Wire edges: START → market_data
@@ -116,8 +141,17 @@ def build_graph() -> StateGraph:
     graph.add_edge("researcher", "analyst")
     graph.add_edge("deep_source", "analyst")
 
-    # Sequential: analyst → report_writer → END
-    graph.add_edge("analyst", "report_writer")
+    # Conditional: analyst → enrichment (low confidence) or report_writer (sufficient)
+    graph.add_conditional_edges(
+        "analyst",
+        _needs_enrichment,
+        {"enrichment": "enrichment", "report_writer": "report_writer"},
+    )
+
+    # enrichment → report_writer
+    graph.add_edge("enrichment", "report_writer")
+
+    # report_writer → END
     graph.add_edge("report_writer", END)
 
     return graph.compile()

@@ -227,12 +227,12 @@ async def _cross_platform_search(
 
     search_kwargs = dict(
         query=question, search_depth="advanced", topic="general",
-        max_results=5, include_domains=CROSS_PLATFORM_DOMAINS,
+        max_results=8, include_domains=CROSS_PLATFORM_DOMAINS,
     )
     try:
         response = await client.search(
             question, search_depth="advanced", topic="general",
-            max_results=5, include_domains=CROSS_PLATFORM_DOMAINS,
+            max_results=8, include_domains=CROSS_PLATFORM_DOMAINS,
             include_usage=True,
         )
         results = response.get("results", [])

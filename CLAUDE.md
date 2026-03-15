@@ -5,7 +5,7 @@
 Tavily engineering take-home assignment. Build a multi-agent system using LangGraph + all 4 Tavily APIs (search, extract, crawl, map) to solve a real-world information task. Deploy on AWS with MongoDB Atlas and a React UI.
 
 **Assignment PDF:** `docs/tavily_engineering_home_assignment.pdf`
-**Reference architecture:** [Tavily market-researcher](https://github.com/tavily-ai/market-researcher) — 3-node fan-out/fan-in DAG using Research API + search. Our architecture is more sophisticated (5-node, all 4 core APIs, richer collaboration).
+**Reference architecture:** [Tavily market-researcher](https://github.com/tavily-ai/market-researcher) — 3-node fan-out/fan-in DAG using Research API + search. Our architecture is more sophisticated (6-node, all 4 core APIs, conditional routing, richer collaboration).
 
 ### Assignment Requirements
 
@@ -34,9 +34,64 @@ Can a task-specific multi-agent pipeline (built with Tavily's core APIs) outperf
 
 ## Architecture
 
-5-agent fan-out/fan-in DAG (same pattern as Tavily's market-researcher reference):
+6-agent fan-out/fan-in DAG with conditional enrichment:
 ```
-START -> market_data -> [researcher | deep_source] (parallel) -> analyst -> report_writer -> END
+START → market_data → [researcher | deep_source] (parallel) → analyst
+     → {confidence check} → enrichment (if low) → report_writer → END
+                          → report_writer (if medium/high) → END
+```
+
+```mermaid
+graph TD
+    START([START]) --> MD["🗃️ Market Data
+    ―――――――――――――――
+    extract() x1-2
+    LLM: classification"]
+
+    MD --> |"search_queries
+    category"| R["🔍 Researcher
+    ―――――――――――――――
+    search() x3-5
+    LLM: relevance check"]
+
+    MD --> |"category
+    has_resolution_source"| DS["🔬 Deep Source
+    ―――――――――――――――
+    map() · crawl()
+    extract() · search()
+    All 4 Tavily APIs"]
+
+    R --> |articles| A["🧠 Analyst
+    ―――――――――――――――
+    search() x0-1 (gap-fill)
+    LLM: evidence + assessment"]
+
+    DS --> |"deep_sources
+    cross_platform"| A
+
+    A --> |confidence?| CHECK{Low confidence?}
+
+    CHECK --> |"✅ medium/high"| RW["📝 Report Writer
+    ―――――――――――――――
+    LLM: markdown report"]
+
+    CHECK --> |"⚠️ low"| EN["🔄 Enrichment
+    ―――――――――――――――
+    search() x2-3
+    LLM: re-assessment"]
+
+    EN --> RW
+    RW --> DONE([END])
+
+    style START fill:#4ade80,stroke:#16a34a,color:#000
+    style DONE fill:#4ade80,stroke:#16a34a,color:#000
+    style MD fill:#60a5fa,stroke:#2563eb,color:#000
+    style R fill:#818cf8,stroke:#6366f1,color:#000
+    style DS fill:#818cf8,stroke:#6366f1,color:#000
+    style A fill:#f59e0b,stroke:#d97706,color:#000
+    style EN fill:#fb923c,stroke:#ea580c,color:#000
+    style RW fill:#34d399,stroke:#059669,color:#000
+    style CHECK fill:#fbbf24,stroke:#d97706,color:#000
 ```
 
 | # | Agent | Responsibility | Tavily APIs | LLM Calls |
@@ -44,14 +99,15 @@ START -> market_data -> [researcher | deep_source] (parallel) -> analyst -> repo
 | 1 | **Market Data** | Data collection: fetch Polymarket API + extract page + classify market | `extract()` x1-2 | 1 (classification) |
 | 2 | **Researcher** | Information retrieval: multi-angle news search + filtering + verification | `search()` x3-5 | 1 (relevance check) |
 | 3 | **Deep Source** | Deep analysis: adaptive investigation of primary sources + cross-platform comparison. Uses all 4 Tavily APIs. | `map()` x1, `crawl()` x1, `extract()` x1-2, `search()` x1-2 | 0 |
-| 4 | **Analyst** | Reasoning: evidence categorization, gap-fill, probability assessment | `search()` x0-1 (gap-fill) | 2-3 |
-| 5 | **Report Writer** | Synthesis: markdown intelligence report with numbered source references | -- | 1 |
+| 4 | **Analyst** | Reasoning: source dedup, evidence categorization, gap-fill, probability assessment | `search()` x0-1 (gap-fill) | 2-3 |
+| 5 | **Enrichment** | Conditional: additional evidence gathering when Analyst confidence is low, then re-assessment | `search()` x2-3 | 2 (query generation + combined re-assessment) |
+| 6 | **Report Writer** | Synthesis: markdown intelligence report with numbered source references | -- | 1 |
 
-**Per-run cost:** ~14-26 Tavily credits, ~5 LLM calls (gpt-4o-mini), ~$0.01 OpenAI
+**Per-run cost:** ~14-26 Tavily credits (no enrichment) or ~18-32 (with enrichment), ~5-7 LLM calls (gpt-4o-mini), ~$0.01 OpenAI
 
 ### Agent Collaboration Flow
 
-Classification drives downstream: `classification.search_queries` -> Researcher queries; `classification.category` -> Deep Source domain selection and search topic; `classification.has_resolution_source` -> Deep Source Path A vs B; all evidence -> Analyst gap-fill and synthesis.
+Classification drives downstream: `classification.search_queries` -> Researcher queries; `classification.category` -> Deep Source domain selection and search topic; `classification.has_resolution_source` -> Deep Source Path A vs B; all evidence -> Analyst gap-fill and synthesis. **Conditional routing:** If Analyst confidence is "low", the Enrichment agent runs additional searches and re-assesses before Report Writer. This is implemented via LangGraph's `add_conditional_edges`.
 
 ---
 
@@ -78,9 +134,9 @@ Classification drives downstream: `classification.search_queries` -> Researcher 
 **Steps:**
 1. Read search_queries from classification (3-5 diverse angles)
 2. Parallel async Tavily Search via `asyncio.gather(return_exceptions=True)`: `search_depth="advanced"`, dynamic `topic` via `_topic_for_category()`, `max_results=10`, `chunks_per_source=3`, dynamic `time_range` based on end_date, `exclude_domains=["metaculus.com","kalshi.com","manifold.markets","polymarket.com"]`
-3. Score filtering: min_score=0.5
-4. URL dedup -> domain dedup (max 3 per domain)
-5. LLM batch relevance check (gpt-4o-mini, JSON mode)
+3. Score filtering: min_score=0.35
+4. URL dedup -> domain dedup (max 5 per domain)
+5. LLM batch relevance check (gpt-4o-mini, JSON mode, top 20 results)
 6. Convert to Article models, cap at 15
 
 ### Agent 3: Deep Source (`agents/deep_source.py`)
@@ -118,13 +174,24 @@ DEFAULT_DOMAINS = ["reuters.com", "apnews.com", "bbc.com"]
 
 ### Agent 4: Analyst (`agents/analyst.py`)
 
+0. **Source dedup:** Remove articles whose URLs already appear in deep_sources/cross_platform (prevents duplicate evidence inflation from parallel agents)
 1. **Gap check** (gpt-4o-mini, JSON, temp=0.2): identify single most critical info gap -> search query or null
-2. **Gap fill** (if gap found): one Tavily search with gap query
+2. **Gap fill** (if gap found): one Tavily search with gap query (max_results=8)
 3. **Evidence inventory** (gpt-4o-mini, JSON, temp=0.1): verified_facts, unverified_signals, contradictions
 4. **Probability assessment** (gpt-4o-mini, JSON, temp=0.3): probability (0.0-1.0), confidence, reasoning, bull/bear factors, market_probability, divergence_explanation (if >10pp gap)
 5. **Fallback:** market probability with confidence="low"
 
-### Agent 5: Report Writer (`agents/report_writer.py`)
+### Agent 5: Enrichment (`agents/enrichment.py`)
+
+**Conditional agent** — only runs when Analyst confidence is "low". Routed via `add_conditional_edges` in graph.py.
+
+1. **Query generation** (gpt-4o-mini, JSON, temp=0.3): LLM generates 2-3 targeted search queries based on Analyst's assessment and evidence gaps
+2. **Parallel search:** 2-3 Tavily searches (advanced depth, dynamic topic by category, max_results=8)
+3. **Merge:** Filter by score (min 0.35), dedup by URL against existing articles, cap at 10 new articles
+4. **Re-assessment** (gpt-4o-mini, JSON, temp=0.2): Combined evidence inventory + probability assessment in a single LLM call using all merged evidence
+5. **Fallback:** On failure, returns original Analyst assessment unchanged
+
+### Agent 6: Report Writer (`agents/report_writer.py`)
 
 1. Build context from all state data
 2. Single gpt-4o-mini call (temp=0.4, max_tokens=4000, text mode)
@@ -192,7 +259,7 @@ backend/src/polymarket_analyzer/
   graph.py           # LangGraph StateGraph wiring
   run.py             # CLI entry point
   __main__.py        # python -m support
-  agents/            # 5 agents (market_data, researcher, deep_source, analyst, report_writer)
+  agents/            # 6 agents (market_data, researcher, deep_source, analyst, enrichment, report_writer)
   clients/           # tavily_client, openai_client, polymarket (Gamma API client)
   utils/             # helpers (slug extraction), filters (score/dedup)
   api/               # FastAPI app, routes, websocket
@@ -338,7 +405,7 @@ Per-agent execution: `analysis_id`, `agent_name`, `status` (started/completed/fa
 
 1. **Input View:** UrlInput (validates polymarket.com) + AnalysisHistory sidebar + feature highlights
 2. **Select View:** MarketSelector -- cards for each live market showing probability (color-coded, `<1%` for sub-1%), question, volume, outcomes, end date. Shown only for multi-market events; single-market events skip to progress. Uses `GET /event/markets` endpoint.
-3. **Progress View:** 5 agent cards -- pending -> running (spinner) -> completed/failed. WebSocket-driven with polling fallback. Shows agent output summaries and durations.
+3. **Progress View:** 6 agent cards (enrichment only shown when triggered) -- pending -> running (spinner) -> completed/failed. WebSocket-driven with polling fallback. Shows agent output summaries and durations.
 4. **Report View:**
    - Probability Comparison Hero: system estimate vs. market price with divergence display (shows divergence when >10pp gap)
    - Rendered markdown report (react-markdown + remark-gfm) with numbered source references
@@ -353,13 +420,14 @@ Per-agent execution: `analysis_id`, `agent_name`, `status` (started/completed/fa
 1. **Top-level try/except** -- Returns `{errors: [message]}` with empty defaults on failure
 2. **Extract fallback** -- basic -> advanced depth escalation, checks `failed_results` array
 3. **Parallel search resilience** -- `asyncio.gather(return_exceptions=True)`
-4. **LLM fallbacks** -- Classification->defaults; Assessment->market probability; Report->template
+4. **LLM fallbacks** -- Classification->defaults; Assessment->market probability; Enrichment->original assessment; Report->template
 5. **Map/Crawl best-effort** -- Blocked domains logged and skipped; Search->Extract is the backbone
 
 ## Key Design Decisions
 
-- **5 agents** map 1:1 to research phases: collect, search, investigate, reason, write
-- **Fan-out/fan-in** matches Tavily's market-researcher pattern; parallelism cuts wall-clock time ~40%
+- **6 agents** map 1:1 to research phases: collect, search, investigate, reason, (enrich), write
+- **Fan-out/fan-in with conditional enrichment** — parallelism cuts wall-clock time ~40%; conditional edge routes to Enrichment when Analyst confidence is low, improving output quality for hard markets
+- **Source dedup in Analyst** — removes articles whose URLs already appear in deep_sources/cross_platform, preventing duplicate evidence inflation from parallel agents
 - **Classification drives downstream** -- agents build on each other's work, not independent silos
 - **All 4 Tavily APIs** used where each is the optimal tool (not interchangeable)
 - **Researcher excludes** prediction market domains; **Deep Source includes** them -- zero overlap

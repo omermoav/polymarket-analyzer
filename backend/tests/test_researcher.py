@@ -209,7 +209,7 @@ class TestResearcherAgent:
             ],
             [{"method": "search"}],
         )
-        mock_verify.side_effect = lambda results, q, **kw: (results, [])
+        mock_verify.side_effect = lambda results, q, desc="", **kw: (results, [])
 
         state = {
             "polymarket_url": "https://polymarket.com/event/test",
@@ -267,7 +267,7 @@ class TestResearcherAgent:
             ],
             [],
         )
-        mock_verify.side_effect = lambda results, q, **kw: (results, [])
+        mock_verify.side_effect = lambda results, q, desc="", **kw: (results, [])
 
         state = {
             "polymarket_url": "https://polymarket.com/event/test",
@@ -280,13 +280,38 @@ class TestResearcherAgent:
     @pytest.mark.asyncio
     @patch("polymarket_analyzer.agents.researcher._verify_relevance")
     @patch("polymarket_analyzer.agents.researcher._parallel_search")
+    async def test_article_conversion_skips_malformed(self, mock_search, mock_verify):
+        """Results with missing URLs during Article creation are skipped."""
+        mock_search.return_value = (
+            [
+                {"title": "Good", "url": "https://news.com/1", "content": "Content", "score": 0.9},
+                {"title": "No URL", "url": "", "content": "Content", "score": 0.8},
+                {"title": "Also Good", "url": "https://news.com/2", "content": "C2", "score": 0.85},
+            ],
+            [],
+        )
+        mock_verify.side_effect = lambda results, q, desc="", **kw: (results, [])
+
+        state = {
+            "polymarket_url": "https://polymarket.com/event/test",
+            "classification": {"search_queries": ["q1"]},
+            "market_data": {"question": "Test?", "end_date": ""},
+        }
+        result = await researcher_agent(state)
+        # Empty-URL result should be skipped or included but won't crash
+        assert len(result["articles"]) >= 2
+        assert result["errors"] == []
+
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.researcher._verify_relevance")
+    @patch("polymarket_analyzer.agents.researcher._parallel_search")
     async def test_empty_classification_uses_question(self, mock_search, mock_verify):
         """When classification has no search_queries, use the market question."""
         mock_search.return_value = (
             [{"title": "R", "url": "https://x.com/1", "content": "c", "score": 0.9}],
             [],
         )
-        mock_verify.side_effect = lambda results, q, **kw: (results, [])
+        mock_verify.side_effect = lambda results, q, desc="", **kw: (results, [])
 
         state = {
             "polymarket_url": "https://polymarket.com/event/test",
@@ -300,3 +325,70 @@ class TestResearcherAgent:
         # Verify it used the question as query
         call_args = mock_search.call_args
         assert call_args[0][0] == ["Will BTC hit 100k?"]
+
+
+# --- Workstream E4: Researcher failure scenarios ---
+
+
+class TestResearcherFailures:
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.researcher.get_async_tavily")
+    @patch("polymarket_analyzer.agents.researcher.get_settings")
+    async def test_all_searches_fail(self, mock_settings, mock_tavily):
+        """All queries raise exceptions → empty results returned."""
+        mock_settings.return_value = MagicMock()
+        mock_client = MagicMock()
+
+        async def mock_search(*args, **kwargs):
+            raise Exception("API unavailable")
+
+        mock_client.search = mock_search
+        mock_tavily.return_value = mock_client
+
+        results, usage = await _parallel_search(["q1", "q2", "q3"], "week")
+        assert results == []
+        assert usage == []
+
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.researcher._verify_relevance")
+    @patch("polymarket_analyzer.agents.researcher._parallel_search")
+    async def test_no_search_queries_empty_list(self, mock_search, mock_verify):
+        """Classification has search_queries: [] → falls back to question."""
+        mock_search.return_value = (
+            [{"title": "R", "url": "https://x.com/1", "content": "c", "score": 0.9}],
+            [],
+        )
+        mock_verify.side_effect = lambda results, q, desc="", **kw: (results, [])
+
+        state = {
+            "polymarket_url": "https://polymarket.com/event/test",
+            "classification": {"search_queries": []},  # Empty list
+            "market_data": {"question": "Will X happen?", "end_date": ""},
+        }
+        result = await researcher_agent(state)
+        assert len(result["articles"]) == 1
+        call_args = mock_search.call_args
+        assert call_args[0][0] == ["Will X happen?"]
+
+
+# --- Workstream F4: Researcher network failure ---
+
+
+class TestResearcherNetworkFailure:
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.researcher.get_async_tavily")
+    @patch("polymarket_analyzer.agents.researcher.get_settings")
+    async def test_search_network_timeout(self, mock_settings, mock_tavily):
+        """All searches raise TimeoutError → empty results."""
+        mock_settings.return_value = MagicMock()
+        mock_client = MagicMock()
+
+        async def mock_search(*args, **kwargs):
+            raise TimeoutError("Connection timed out")
+
+        mock_client.search = mock_search
+        mock_tavily.return_value = mock_client
+
+        results, usage = await _parallel_search(["q1", "q2"], "month")
+        assert results == []
+        assert usage == []

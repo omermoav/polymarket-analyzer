@@ -285,3 +285,49 @@ class TestMarketDataAgent:
         result = await market_data_agent(state)
         assert "error" in result["errors"][0].lower()
         assert result["classification"]["category"] == "general"
+
+
+# --- Workstream F1: Market Data network failures ---
+
+
+class TestMarketDataNetworkFailures:
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.market_data.fetch_event")
+    async def test_fetch_event_timeout(self, mock_fetch):
+        """fetch_event raises timeout → agent returns fallback."""
+        import httpx
+        mock_fetch.side_effect = httpx.TimeoutException("Connection timed out")
+
+        state = {"polymarket_url": "https://polymarket.com/event/test-market"}
+        result = await market_data_agent(state)
+        assert len(result["errors"]) > 0
+        assert result["classification"]["category"] == "general"
+        assert result["market_data"] == {} or result["market_data"].get("question") == ""
+
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.market_data.fetch_event")
+    async def test_fetch_event_connection_refused(self, mock_fetch):
+        """fetch_event raises ConnectError → agent returns fallback."""
+        import httpx
+        mock_fetch.side_effect = httpx.ConnectError("Connection refused")
+
+        state = {"polymarket_url": "https://polymarket.com/event/test-market"}
+        result = await market_data_agent(state)
+        assert len(result["errors"]) > 0
+        assert result["classification"]["category"] == "general"
+
+    @pytest.mark.asyncio
+    @patch("polymarket_analyzer.agents.market_data.fetch_event")
+    async def test_fetch_event_http_500(self, mock_fetch):
+        """fetch_event raises HTTPStatusError → agent returns fallback."""
+        import httpx
+        mock_request = httpx.Request("GET", "https://gamma-api.polymarket.com/events")
+        mock_response = httpx.Response(500, request=mock_request)
+        mock_fetch.side_effect = httpx.HTTPStatusError(
+            "Server error", request=mock_request, response=mock_response
+        )
+
+        state = {"polymarket_url": "https://polymarket.com/event/test-market"}
+        result = await market_data_agent(state)
+        assert len(result["errors"]) > 0
+        assert result["classification"]["category"] == "general"

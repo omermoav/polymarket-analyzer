@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   FlaskConical, Play, Loader2, ChevronDown, ChevronRight,
-  Clock, FileSearch, Coins, FileText, CheckCircle2, Minus,
+  Clock, FileSearch, Coins, FileText, CheckCircle2,
   ArrowUpRight, ArrowDownRight,
 } from 'lucide-react';
 import type { Analysis, ComparisonMetrics } from '../types';
@@ -29,23 +29,29 @@ function wordCount(text: string | null | undefined): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
+/**
+ * Extract source URLs actually cited in the report's ## Sources section.
+ * Parses markdown links [text](url) from the Sources section only.
+ */
+function extractReportSourceUrls(report: string | null | undefined): string[] {
+  if (!report) return [];
+  // Find the ## Sources section
+  const match = report.match(/## Sources\s*\n([\s\S]*?)(?:\n---|\n## |$)/);
+  if (!match) return [];
+  const section = match[1];
+  // Extract URLs from markdown links
+  const urls = [...section.matchAll(/\]\((https?:\/\/[^\)]+)\)/g)].map(m => m[1]);
+  return [...new Set(urls)];
+}
+
 function computeMetrics(analysis: Analysis): ComparisonMetrics | null {
   if (!analysis.tavily_research_result || !analysis.tavily_research_sources) {
     return null;
   }
 
-  // Pipeline sources: deduplicated URLs from articles + deep_sources + cross_platform
-  const pipelineUrlSet = new Set<string>();
-  for (const a of analysis.articles || []) {
-    if (a.url) pipelineUrlSet.add(a.url);
-  }
-  for (const d of analysis.deep_sources || []) {
-    if (d.url) pipelineUrlSet.add(d.url);
-  }
-  for (const c of analysis.cross_platform || []) {
-    if (c.url) pipelineUrlSet.add(c.url);
-  }
-  const pipelineSources = [...pipelineUrlSet];
+  // Pipeline sources: extract URLs actually cited in the report's Sources section
+  // This ensures the count matches what appears in the report
+  const pipelineSources = extractReportSourceUrls(analysis.report);
   const pipelineDomains = [...new Set(pipelineSources.map(extractDomain))];
 
   // Research sources
@@ -57,6 +63,7 @@ function computeMetrics(analysis: Analysis): ComparisonMetrics | null {
   const overlapUrls = pipelineSources.filter(u => researchUrlSet.has(u));
   const overlapDomainSet = new Set(pipelineDomains.filter(d => researchDomains.includes(d)));
   const pipelineExclusiveUrls = pipelineSources.filter(u => !researchUrlSet.has(u));
+  const pipelineUrlSet = new Set(pipelineSources);
   const researchExclusiveUrls = researchSources.filter(u => !pipelineUrlSet.has(u));
   const pipelineExclusiveDomains = pipelineDomains.filter(d => !overlapDomainSet.has(d));
   const researchExclusiveDomains = researchDomains.filter(d => !overlapDomainSet.has(d));
@@ -128,7 +135,7 @@ function SourceCoverage({ metrics }: { metrics: ComparisonMetrics }) {
   return (
     <div className="rounded-xl bg-surface-light border border-border p-4">
       <div className="flex items-center justify-between mb-3">
-        <h4 className="text-sm font-medium text-text-secondary">Source Coverage</h4>
+        <h4 className="text-sm font-medium text-text-secondary">Domain Coverage</h4>
         <button
           onClick={() => setShowDomains(!showDomains)}
           className="text-xs text-text-muted hover:text-text-secondary transition-colors"
@@ -140,15 +147,15 @@ function SourceCoverage({ metrics }: { metrics: ComparisonMetrics }) {
       <div className="flex gap-2 flex-wrap">
         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium bg-primary/15 text-primary-light">
           <ArrowUpRight className="w-3.5 h-3.5" />
-          Pipeline only: {metrics.pipeline_exclusive.urls.length}
+          Pipeline only: {metrics.pipeline_exclusive.domains.length}
         </span>
         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium bg-accent-green/15 text-accent-green">
           <CheckCircle2 className="w-3.5 h-3.5" />
-          Shared: {metrics.overlap.urls.length}
+          Shared: {metrics.overlap.domains.length}
         </span>
         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium bg-accent-yellow/15 text-accent-yellow">
           <ArrowDownRight className="w-3.5 h-3.5" />
-          Research only: {metrics.research_exclusive.urls.length}
+          Research only: {metrics.research_exclusive.domains.length}
         </span>
       </div>
 
@@ -156,67 +163,24 @@ function SourceCoverage({ metrics }: { metrics: ComparisonMetrics }) {
         <div className="mt-3 space-y-2 text-xs">
           {metrics.overlap.domains.length > 0 && (
             <div>
-              <span className="text-accent-green font-medium">Shared: </span>
+              <span className="text-accent-green font-medium">Shared ({metrics.overlap.domains.length}): </span>
               <span className="text-text-muted">{metrics.overlap.domains.join(', ')}</span>
             </div>
           )}
           {metrics.pipeline_exclusive.domains.length > 0 && (
             <div>
-              <span className="text-primary-light font-medium">Pipeline only: </span>
+              <span className="text-primary-light font-medium">Pipeline only ({metrics.pipeline_exclusive.domains.length}): </span>
               <span className="text-text-muted">{metrics.pipeline_exclusive.domains.join(', ')}</span>
             </div>
           )}
           {metrics.research_exclusive.domains.length > 0 && (
             <div>
-              <span className="text-accent-yellow font-medium">Research only: </span>
+              <span className="text-accent-yellow font-medium">Research only ({metrics.research_exclusive.domains.length}): </span>
               <span className="text-text-muted">{metrics.research_exclusive.domains.join(', ')}</span>
             </div>
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function CapabilitiesTable() {
-  const capabilities = [
-    { name: 'Probability Estimate', pipeline: true, research: false },
-    { name: 'Evidence Categorization', pipeline: true, research: false },
-    { name: 'Cross-Platform Data', pipeline: true, research: false },
-    { name: 'Structured Assessment', pipeline: true, research: false },
-    { name: 'Narrative Report', pipeline: true, research: true },
-    { name: 'Source Citations', pipeline: true, research: true },
-  ];
-
-  return (
-    <div className="rounded-xl bg-surface-light border border-border p-4">
-      <h4 className="text-sm font-medium text-text-secondary mb-3">Capabilities</h4>
-      <div className="space-y-1.5">
-        {capabilities.map(cap => (
-          <div key={cap.name} className="flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-surface-lighter transition-colors">
-            <span className="text-sm text-text-secondary">{cap.name}</span>
-            <div className="flex items-center gap-8">
-              <div className="w-16 text-center">
-                {cap.pipeline
-                  ? <CheckCircle2 className="w-4 h-4 text-accent-green inline" />
-                  : <Minus className="w-4 h-4 text-text-muted inline" />}
-              </div>
-              <div className="w-16 text-center">
-                {cap.research
-                  ? <CheckCircle2 className="w-4 h-4 text-accent-green inline" />
-                  : <Minus className="w-4 h-4 text-text-muted inline" />}
-              </div>
-            </div>
-          </div>
-        ))}
-        {/* Column headers at bottom for clean look */}
-        <div className="flex items-center justify-end pt-1 border-t border-border/50">
-          <div className="flex items-center gap-8">
-            <span className="w-16 text-center text-xs text-primary-light font-medium">Pipeline</span>
-            <span className="w-16 text-center text-xs text-accent-yellow font-medium">Research</span>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
@@ -404,7 +368,7 @@ export function ResearchComparison({ analysis, onAnalysisUpdate }: ResearchCompa
             />
             <MetricCard
               icon={FileSearch}
-              label="Sources Found"
+              label="Sources Cited"
               pipelineValue={String(metrics.pipeline.source_count)}
               researchValue={String(metrics.research.source_count)}
             />
@@ -426,10 +390,7 @@ export function ResearchComparison({ analysis, onAnalysisUpdate }: ResearchCompa
           {/* B. Source Coverage */}
           <SourceCoverage metrics={metrics} />
 
-          {/* C. Capabilities */}
-          <CapabilitiesTable />
-
-          {/* D. Side-by-Side Reports */}
+          {/* C. Side-by-Side Reports */}
           <SideBySideReports
             pipelineReport={analysis.report || 'No report generated.'}
             researchReport={analysis.tavily_research_result || 'No research report.'}
