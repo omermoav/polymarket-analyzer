@@ -49,14 +49,41 @@ def get_agent_logs_collection() -> Collection:
     return get_db()["agent_logs"]
 
 
+def get_users_collection() -> Collection:
+    """Get the users collection."""
+    return get_db()["users"]
+
+
 # --- CRUD Operations ---
 
 
-def create_analysis(polymarket_url: str, analysis_id: str) -> dict:
+def get_or_create_user(email: str) -> dict:
+    """Get existing user or create a new one. Returns user document."""
+    users = get_users_collection()
+    user = users.find_one({"email": email})
+    if user:
+        users.update_one(
+            {"email": email},
+            {"$set": {"last_login": datetime.now(timezone.utc)}},
+        )
+        user["last_login"] = datetime.now(timezone.utc)
+        return user
+
+    doc = {
+        "email": email,
+        "created_at": datetime.now(timezone.utc),
+        "last_login": datetime.now(timezone.utc),
+    }
+    users.insert_one(doc)
+    return doc
+
+
+def create_analysis(polymarket_url: str, analysis_id: str, user_email: str = "") -> dict:
     """Create a new analysis document. Returns the created document."""
     doc = {
         "_id": analysis_id,
         "polymarket_url": polymarket_url,
+        "user_email": user_email,
         "status": "running",
         "created_at": datetime.now(timezone.utc),
         "completed_at": None,
@@ -131,11 +158,14 @@ def get_analysis(analysis_id: str) -> dict | None:
     return get_analyses_collection().find_one({"_id": analysis_id})
 
 
-def list_analyses(limit: int = 20, skip: int = 0) -> list[dict]:
-    """List analyses sorted by creation date (newest first)."""
+def list_analyses(limit: int = 20, skip: int = 0, user_email: str = "") -> list[dict]:
+    """List analyses sorted by creation date (newest first), optionally filtered by user."""
+    query: dict[str, Any] = {}
+    if user_email:
+        query["user_email"] = user_email
     cursor = (
         get_analyses_collection()
-        .find({}, {"report": 0, "polymarket_page_content": 0})
+        .find(query, {"report": 0, "polymarket_page_content": 0})
         .sort("created_at", -1)
         .skip(skip)
         .limit(limit)

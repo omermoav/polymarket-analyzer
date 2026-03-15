@@ -7,9 +7,10 @@ import logging
 import time
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from polymarket_analyzer.api.auth import get_current_user
 from polymarket_analyzer.db.mongodb import (
     complete_analysis,
     create_analysis,
@@ -121,7 +122,9 @@ async def _run_pipeline_background(
 
 @router.post("/analyze", response_model=AnalyzeResponse)
 async def start_analysis(
-    request: AnalyzeRequest, background_tasks: BackgroundTasks
+    request: AnalyzeRequest,
+    background_tasks: BackgroundTasks,
+    user_email: str = Depends(get_current_user),
 ):
     """Start a new Polymarket analysis pipeline."""
     # Validate URL
@@ -133,7 +136,7 @@ async def start_analysis(
 
     # Create analysis document
     analysis_id = str(uuid.uuid4())[:8]
-    create_analysis(request.url, analysis_id)
+    create_analysis(request.url, analysis_id, user_email=user_email)
 
     # Run pipeline in background
     background_tasks.add_task(
@@ -144,7 +147,7 @@ async def start_analysis(
 
 
 @router.get("/event/markets")
-async def get_event_markets(url: str):
+async def get_event_markets(url: str, _user: str = Depends(get_current_user)):
     """Fetch all markets for a Polymarket event URL.
 
     Returns a list of market summaries for the selection UI.
@@ -184,7 +187,7 @@ async def get_event_markets(url: str):
 
 
 @router.get("/analysis/{analysis_id}")
-async def get_analysis_endpoint(analysis_id: str):
+async def get_analysis_endpoint(analysis_id: str, _user: str = Depends(get_current_user)):
     """Fetch a single analysis by ID."""
     doc = get_analysis(analysis_id)
     if not doc:
@@ -200,9 +203,11 @@ async def get_analysis_endpoint(analysis_id: str):
 
 
 @router.get("/analyses")
-async def list_analyses_endpoint(limit: int = 20, skip: int = 0):
-    """List analyses sorted by creation date (newest first)."""
-    docs = list_analyses(limit=limit, skip=skip)
+async def list_analyses_endpoint(
+    limit: int = 20, skip: int = 0, user_email: str = Depends(get_current_user),
+):
+    """List analyses sorted by creation date (newest first), scoped to current user."""
+    docs = list_analyses(limit=limit, skip=skip, user_email=user_email)
     for doc in docs:
         doc["_id"] = str(doc["_id"])
         for field in ("created_at", "completed_at"):
@@ -212,7 +217,7 @@ async def list_analyses_endpoint(limit: int = 20, skip: int = 0):
 
 
 @router.get("/analysis/{analysis_id}/logs")
-async def get_analysis_logs(analysis_id: str):
+async def get_analysis_logs(analysis_id: str, _user: str = Depends(get_current_user)):
     """Get execution logs for an analysis."""
     doc = get_analysis(analysis_id)
     if not doc:
@@ -237,7 +242,9 @@ async def get_analysis_logs(analysis_id: str):
 
 
 @router.post("/analysis/{analysis_id}/compare")
-async def trigger_research_comparison(analysis_id: str, force: bool = False):
+async def trigger_research_comparison(
+    analysis_id: str, force: bool = False, _user: str = Depends(get_current_user),
+):
     """Trigger a Tavily Research API comparison for a completed analysis."""
     doc = get_analysis(analysis_id)
     if not doc:

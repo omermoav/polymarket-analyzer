@@ -1,16 +1,34 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { Activity } from 'lucide-react';
+import { Activity, LogOut } from 'lucide-react';
 import { UrlInput } from './components/UrlInput';
 import { ProgressTracker } from './components/ProgressTracker';
 import { ReportView } from './components/ReportView';
 import { AnalysisHistory } from './components/AnalysisHistory';
 import { MarketSelector } from './components/MarketSelector';
-import { startAnalysis, getAnalysis, connectWebSocket, fetchEventMarkets } from './api';
+import { LoginPage } from './components/LoginPage';
+import { startAnalysis, getAnalysis, connectWebSocket, fetchEventMarkets, getStoredAuth, logout } from './api';
 import type { Analysis, EventMarkets, ProgressUpdate } from './types';
 
 type View = 'input' | 'select' | 'progress' | 'report';
 
 function App() {
+  const [userEmail, setUserEmail] = useState<string | null>(() => {
+    return getStoredAuth()?.email ?? null;
+  });
+
+  const handleLogout = useCallback(() => {
+    logout();
+    setUserEmail(null);
+  }, []);
+
+  if (!userEmail) {
+    return <LoginPage onLogin={(email) => setUserEmail(email)} />;
+  }
+
+  return <AuthenticatedApp userEmail={userEmail} onLogout={handleLogout} />;
+}
+
+function AuthenticatedApp({ userEmail, onLogout }: { userEmail: string; onLogout: () => void }) {
   const [view, setView] = useState<View>('input');
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [progress, setProgress] = useState<ProgressUpdate | null>(null);
@@ -236,17 +254,29 @@ function App() {
       {/* Header */}
       <header className="border-b border-border/50 bg-surface/50 backdrop-blur-sm sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-primary/20">
-              <Activity className="w-6 h-6 text-primary-light" />
+          <div className="flex items-center justify-between w-full">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-lg bg-primary/20">
+                <Activity className="w-6 h-6 text-primary-light" />
+              </div>
+              <div>
+                <h1 className="text-lg font-semibold text-text-primary">
+                  Polymarket Analyzer
+                </h1>
+                <p className="text-xs text-text-muted">
+                  Multi-agent prediction market intelligence
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-semibold text-text-primary">
-                Polymarket Analyzer
-              </h1>
-              <p className="text-xs text-text-muted">
-                Multi-agent prediction market intelligence
-              </p>
+            <div className="flex items-center gap-3">
+              <span className="text-sm text-text-muted hidden sm:inline">{userEmail}</span>
+              <button
+                onClick={onLogout}
+                className="p-2 rounded-lg hover:bg-surface-light text-text-muted hover:text-text-primary transition-colors"
+                title="Sign out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>

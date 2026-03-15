@@ -169,3 +169,13 @@ export interface ComparisonResponse {
   sources: ResearchSource[];
   time_ms: number | null;
 }
+
+export interface LoginResponse {
+  token: string;
+  email: string;
+}
+
+export interface AuthState {
+  token: string;
+  email: string;
+}

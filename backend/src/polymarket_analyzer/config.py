@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # OpenAI
     openai_model: str = "gpt-4o-mini"
 
+    # Auth
+    jwt_secret: str = "change-me-in-production"
+
     # Server
     host: str = "0.0.0.0"
     port: int = 8000
