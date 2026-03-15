@@ -155,9 +155,9 @@ Divergence: {assessment.get("divergence_explanation", "")}""")
 
     # Evidence
     parts.append(f"""## Evidence Inventory
-Verified Facts: {json.dumps(evidence_inventory.get("verified_facts", []), indent=1)[:2000]}
-Unverified Signals: {json.dumps(evidence_inventory.get("unverified_signals", []), indent=1)[:1000]}
-Contradictions: {json.dumps(evidence_inventory.get("contradictions", []), indent=1)[:1000]}""")
+Verified Facts: {json.dumps(evidence_inventory.get("verified_facts", []), indent=1)[:3000]}
+Unverified Signals: {json.dumps(evidence_inventory.get("unverified_signals", []), indent=1)[:2000]}
+Contradictions: {json.dumps(evidence_inventory.get("contradictions", []), indent=1)[:1500]}""")
 
     # Articles
     parts.append(f"## News Articles ({len(articles)} found)")
@@ -186,7 +186,7 @@ def _generate_report_llm(context: str, question: str) -> tuple[str, list[dict]]:
 Based on the following research data, write a comprehensive markdown report.
 
 RESEARCH DATA:
-{context[:16000]}
+{context[:32000]}
 
 Write the report with these exact sections:
 
@@ -229,7 +229,7 @@ Format each as: **[N]** [Title](URL)
 
 Requirements:
 - Use markdown formatting (headers, bullets, bold)
-- IMPORTANT: Cite as many sources as possible from the Source Index using inline citations [1], [2], etc. Every factual claim, data point, or piece of evidence MUST have at least one inline citation. Aim to cite at least 8 different sources.
+- Cite sources from the Source Index using inline citations [1], [2], etc. Every factual claim, data point, or piece of evidence MUST have at least one inline citation. Only cite sources that genuinely support the claim — do not force citations.
 - The Sources section MUST list every source you cited inline, using the exact format: **[N]** [Title](URL)
 - Be specific and cite evidence
 - Keep it concise but comprehensive

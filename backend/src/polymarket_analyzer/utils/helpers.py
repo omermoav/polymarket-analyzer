@@ -43,7 +43,7 @@ def format_articles_context(articles: list[dict]) -> str:
             f"    Source: {article.get('source', 'unknown')} | "
             f"Score: {article.get('score', 0):.2f}\n"
             f"    URL: {article.get('url', '')}\n"
-            f"    {article.get('content', '')[:500]}"
+            f"    {article.get('content', '')[:1200]}"
         )
     return "\n\n".join(parts)
 
@@ -59,7 +59,7 @@ def format_deep_sources_context(deep_sources: list[dict]) -> str:
             f"[{i}] ({source.get('source_type', 'unknown')}) "
             f"{source.get('url', '')}\n"
             f"    {source.get('relevance_note', '')}\n"
-            f"    {source.get('content', '')[:500]}"
+            f"    {source.get('content', '')[:1200]}"
         )
     return "\n\n".join(parts)
 

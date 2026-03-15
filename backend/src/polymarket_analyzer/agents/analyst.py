@@ -147,10 +147,10 @@ def _build_evidence_inventory(
 Market Question: {question}
 
 NEWS ARTICLES:
-{articles_ctx[:4000]}
+{articles_ctx[:8000]}
 
 DEEP SOURCES:
-{deep_sources_ctx[:4000]}
+{deep_sources_ctx[:8000]}
 
 Categorize the most significant evidence into exactly one category each.
 Focus on the 5-10 most important items per category.
@@ -216,13 +216,13 @@ Market Question: {question}
 Current Market Probability: {market_probability:.2f}
 
 EVIDENCE INVENTORY:
-{evidence_summary[:3000]}
+{evidence_summary[:5000]}
 
 ADDITIONAL CONTEXT (articles):
-{articles_ctx[:2000]}
+{articles_ctx[:4000]}
 
 ADDITIONAL CONTEXT (deep sources):
-{deep_sources_ctx[:2000]}
+{deep_sources_ctx[:4000]}
 
 Provide your independent probability assessment. Do NOT simply echo the market probability — use the evidence to form your own estimate.
 

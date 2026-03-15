@@ -207,10 +207,10 @@ Current Market Probability: {market_probability:.2f}
 {prior_ctx}
 
 NEWS ARTICLES:
-{articles_ctx[:4000]}
+{articles_ctx[:8000]}
 
 DEEP SOURCES:
-{deep_sources_ctx[:4000]}
+{deep_sources_ctx[:8000]}
 
 Perform two tasks:
 
