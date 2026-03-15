@@ -5,7 +5,6 @@
 Tavily engineering take-home assignment. Build a multi-agent system using LangGraph + all 4 Tavily APIs (search, extract, crawl, map) to solve a real-world information task. Deploy on AWS with MongoDB Atlas and a React UI.
 
 **Assignment PDF:** `docs/tavily_engineering_home_assignment.pdf`
-**Detailed plan file:** `.claude/plans/delegated-pondering-elephant.md`
 **Reference architecture:** [Tavily market-researcher](https://github.com/tavily-ai/market-researcher) — 3-node fan-out/fan-in DAG using Research API + search. Our architecture is more sophisticated (5-node, all 4 core APIs, richer collaboration).
 
 ### Assignment Requirements
@@ -21,7 +20,7 @@ Tavily engineering take-home assignment. Build a multi-agent system using LangGr
 - Backend: Python on AWS (Elastic Beanstalk)
 - Database: MongoDB Atlas via official pymongo client
 - Frontend: React UI — submit queries, trigger pipeline, view results, export
-- Full connectivity: Frontend ↔ Backend ↔ MongoDB Atlas
+- Full connectivity: Frontend <> Backend <> MongoDB Atlas
 - Testing: correctness, error handling, data logging
 
 **Evaluation Criteria:** Functionality, Creativity, Code Quality, UI/UX Design, Deployment, Documentation & Demo
@@ -37,22 +36,22 @@ Can a task-specific multi-agent pipeline (built with Tavily's core APIs) outperf
 
 5-agent fan-out/fan-in DAG (same pattern as Tavily's market-researcher reference):
 ```
-START → market_data → [researcher | deep_source] (parallel) → analyst → report_writer → END
+START -> market_data -> [researcher | deep_source] (parallel) -> analyst -> report_writer -> END
 ```
 
 | # | Agent | Responsibility | Tavily APIs | LLM Calls |
 |---|-------|---------------|-------------|-----------|
-| 1 | **Market Data** | Data collection: fetch Polymarket API + extract page + classify market | `extract()` ×1-2 | 1 (classification) |
-| 2 | **Researcher** | Information retrieval: multi-angle news search + filtering + verification | `search()` ×3-5 | 1 (relevance check) |
-| 3 | **Deep Source** | Deep analysis: adaptive investigation of primary sources + cross-platform comparison. Uses all 4 Tavily APIs. | `map()` ×1, `crawl()` ×1, `extract()` ×1-2, `search()` ×1-2 | 0 |
-| 4 | **Analyst** | Reasoning: evidence categorization, gap-fill, probability assessment | `search()` ×0-1 (gap-fill) | 2-3 |
-| 5 | **Report Writer** | Synthesis: markdown intelligence report | — | 1 |
+| 1 | **Market Data** | Data collection: fetch Polymarket API + extract page + classify market | `extract()` x1-2 | 1 (classification) |
+| 2 | **Researcher** | Information retrieval: multi-angle news search + filtering + verification | `search()` x3-5 | 1 (relevance check) |
+| 3 | **Deep Source** | Deep analysis: adaptive investigation of primary sources + cross-platform comparison. Uses all 4 Tavily APIs. | `map()` x1, `crawl()` x1, `extract()` x1-2, `search()` x1-2 | 0 |
+| 4 | **Analyst** | Reasoning: evidence categorization, gap-fill, probability assessment | `search()` x0-1 (gap-fill) | 2-3 |
+| 5 | **Report Writer** | Synthesis: markdown intelligence report with numbered source references | -- | 1 |
 
 **Per-run cost:** ~14-26 Tavily credits, ~5 LLM calls (gpt-4o-mini), ~$0.01 OpenAI
 
 ### Agent Collaboration Flow
 
-Classification drives downstream: `classification.search_queries` → Researcher queries; `classification.category` → Deep Source domain selection and search topic; `classification.has_resolution_source` → Deep Source Path A vs B; all evidence → Analyst gap-fill and synthesis.
+Classification drives downstream: `classification.search_queries` -> Researcher queries; `classification.category` -> Deep Source domain selection and search topic; `classification.has_resolution_source` -> Deep Source Path A vs B; all evidence -> Analyst gap-fill and synthesis.
 
 ---
 
@@ -61,43 +60,44 @@ Classification drives downstream: `classification.search_queries` → Researcher
 ### Agent 1: Market Data (`agents/market_data.py`)
 
 **Steps:**
-1. Parse URL → extract event slug via regex
+1. Parse URL -> extract event slug via regex
 2. Fetch event from Polymarket Gamma API (`GET /events?slug={slug}`)
-3. Extract normalized market data: question, description, outcomes, probability, volume, end_date, resolution_source
-4. Tavily Extract on Polymarket page URL (basic→advanced fallback, query=market_question, chunks_per_source=5)
-5. Tavily Extract on resolution source URL if exists (same fallback pattern, chunks_per_source=5)
-6. LLM classification (gpt-4o-mini, JSON mode, temperature=0.2): category, search_queries (3-5), key_entities, has_resolution_source, resolution_domain
+3. Select specific market by `market_id` if provided (for multi-market events), otherwise use first market
+4. Extract normalized market data: question, description, outcomes, probability, volume, end_date, resolution_source
+5. Tavily Extract on Polymarket page URL (basic->advanced fallback, query=market_question, chunks_per_source=5)
+6. Tavily Extract on resolution source URL if exists (same fallback pattern, chunks_per_source=5)
+7. LLM classification (gpt-4o-mini, JSON mode, temperature=0.2): category, search_queries (3-5), key_entities, has_resolution_source, resolution_domain
 
 **UMA oracle handling:** ~50%+ of markets have empty `resolutionSource`. Skip resolution extract, use description as context, classify with news-heavy search queries.
 **Error fallback:** Default classification with category="general", generic queries from market question.
 
 ### Agent 2: Researcher (`agents/researcher.py`)
 
-**Scope: "What does the world know?"** — EXCLUDES prediction market domains (zero overlap with Deep Source).
+**Scope: "What does the world know?"** -- EXCLUDES prediction market domains (zero overlap with Deep Source).
 
 **Steps:**
 1. Read search_queries from classification (3-5 diverse angles)
 2. Parallel async Tavily Search via `asyncio.gather(return_exceptions=True)`: `search_depth="advanced"`, dynamic `topic` via `_topic_for_category()`, `max_results=10`, `chunks_per_source=3`, dynamic `time_range` based on end_date, `exclude_domains=["metaculus.com","kalshi.com","manifold.markets","polymarket.com"]`
 3. Score filtering: min_score=0.5
-4. URL dedup → domain dedup (max 3 per domain)
+4. URL dedup -> domain dedup (max 3 per domain)
 5. LLM batch relevance check (gpt-4o-mini, JSON mode)
 6. Convert to Article models, cap at 15
 
 ### Agent 3: Deep Source (`agents/deep_source.py`)
 
-**Scope: "What do primary sources say?"** — Targeted investigation using all 4 Tavily APIs.
+**Scope: "What do primary sources say?"** -- Targeted investigation using all 4 Tavily APIs.
 
 **Adaptive Dual-Path Strategy:**
 
 **Path A (resolution source exists):**
-1. Map resolution domain → discover URLs (limit=30, max_depth=2)
-2. Crawl resolution domain → content with semantic instructions (max_depth=1, limit=15, chunks_per_source=3)
-3. Extract priority URLs from Map results (basic→advanced fallback, chunks_per_source=3)
+1. Map resolution domain -> discover URLs (limit=30, max_depth=2)
+2. Crawl resolution domain -> content with semantic instructions (max_depth=1, limit=15, chunks_per_source=3)
+3. Extract priority URLs from Map results (basic->advanced fallback, chunks_per_source=3)
 4. Cross-platform search (metaculus.com, kalshi.com, manifold.markets)
 
 **Path B (UMA oracle / no resolution source):**
 1. Search authoritative domains via `CATEGORY_DOMAINS` mapping
-2. Map best domain (best-effort — some domains block crawlers)
+2. Map best domain (best-effort -- some domains block crawlers)
 3. Crawl best domain (best-effort)
 4. Extract from map-discovered + search-discovered URLs
 5. Cross-platform search (same as Path A)
@@ -114,11 +114,11 @@ CATEGORY_DOMAINS = {
 DEFAULT_DOMAINS = ["reuters.com", "apnews.com", "bbc.com"]
 ```
 
-**Domain accessibility (tested live):** Search works 24/24. Extract works for all with basic→advanced fallback. Map/Crawl blocked by reuters.com and metaculus.com (0 results). Resilience: Search→Extract is the reliable backbone; Map/Crawl add value when they work.
+**Domain accessibility (tested live):** Search works 24/24. Extract works for all with basic->advanced fallback. Map/Crawl blocked by reuters.com and metaculus.com (0 results). Resilience: Search->Extract is the reliable backbone; Map/Crawl add value when they work.
 
 ### Agent 4: Analyst (`agents/analyst.py`)
 
-1. **Gap check** (gpt-4o-mini, JSON, temp=0.2): identify single most critical info gap → search query or null
+1. **Gap check** (gpt-4o-mini, JSON, temp=0.2): identify single most critical info gap -> search query or null
 2. **Gap fill** (if gap found): one Tavily search with gap query
 3. **Evidence inventory** (gpt-4o-mini, JSON, temp=0.1): verified_facts, unverified_signals, contradictions
 4. **Probability assessment** (gpt-4o-mini, JSON, temp=0.3): probability (0.0-1.0), confidence, reasoning, bull/bear factors, market_probability, divergence_explanation (if >10pp gap)
@@ -129,7 +129,8 @@ DEFAULT_DOMAINS = ["reuters.com", "apnews.com", "bbc.com"]
 1. Build context from all state data
 2. Single gpt-4o-mini call (temp=0.4, max_tokens=4000, text mode)
 3. Sections: Executive Summary, Market Data, Probability Assessment, Evidence Base, Cross-Platform Comparison, Risk Factors, Sources, Disclaimer
-4. **Fallback:** template-based report from raw data without LLM
+4. Sources section uses numbered references (e.g., `[1]`, `[2]`) matching inline citations in the report body
+5. **Fallback:** template-based report from raw data without LLM
 
 ---
 
@@ -137,24 +138,40 @@ DEFAULT_DOMAINS = ["reuters.com", "apnews.com", "bbc.com"]
 
 ```python
 class PipelineState(TypedDict):
+    # Input
     polymarket_url: str
+    analysis_id: str             # Set by API routes for progress logging; empty for CLI
+    market_id: str               # Optional: select a specific market in multi-market events
+
+    # Market Data Agent
     slug: str
-    market_data: dict              # {question, description, outcomes, probability, volume, end_date, resolution_source_url}
+    market_data: dict            # {question, description, outcomes, probability, volume, end_date, resolution_source_url, market_id, condition_id}
     polymarket_page_content: str
     resolution_source_content: str
-    classification: dict           # MarketClassification.model_dump()
-    articles: list[dict]           # List of Article dicts
-    deep_sources: list[dict]       # List of DeepSource dicts
+    classification: dict         # MarketClassification.model_dump()
+
+    # Researcher Agent
+    articles: list[dict]         # List of Article dicts
+
+    # Deep Source Agent
+    deep_sources: list[dict]     # List of DeepSource dicts
     cross_platform: list[dict]
-    evidence_inventory: dict       # EvidenceInventory
-    assessment: dict               # ProbabilityAssessment
+
+    # Analyst Agent
+    evidence_inventory: dict     # EvidenceInventory
+    assessment: dict             # ProbabilityAssessment
+
+    # Report Writer
     report: str
     sources: dict
-    errors: Annotated[list[str], operator.add]        # parallel-safe
-    tavily_usage: Annotated[list[dict], operator.add]  # parallel-safe
+
+    # Metadata (parallel-safe via operator.add)
+    errors: Annotated[list[str], operator.add]
+    tavily_usage: Annotated[list[dict], operator.add]   # TavilyUsage records
+    llm_usage: Annotated[list[dict], operator.add]      # LLM call records
 ```
 
-**Pydantic Models** (`state.py`): `MarketClassification`, `Article`, `DeepSource`, `EvidenceInventory`, `ProbabilityAssessment`, `TavilyUsage` — all with Field descriptions, validated, serialized via `.model_dump()`.
+**Pydantic Models** (`state.py`): `MarketClassification`, `Article`, `DeepSource`, `EvidenceInventory`, `ProbabilityAssessment`, `TavilyUsage` -- all with Field descriptions, validated, serialized via `.model_dump()`.
 
 ---
 
@@ -170,33 +187,80 @@ class PipelineState(TypedDict):
 
 ```
 backend/src/polymarket_analyzer/
-├── config.py          # Pydantic Settings (env vars)
-├── state.py           # TypedDict state + Pydantic models
-├── graph.py           # LangGraph StateGraph wiring
-├── run.py             # CLI entry point
-├── __main__.py        # python -m support
-├── agents/            # 5 agents (market_data, researcher, deep_source, analyst, report_writer)
-├── clients/           # tavily_client, openai_client, polymarket API
-├── utils/             # helpers, filters
-├── api/               # FastAPI app, routes, websocket
-└── db/                # MongoDB CRUD, pipeline_logger
-backend/tests/         # pytest tests per module
-frontend/src/          # React app with UrlInput, ProgressTracker, ReportView
+  config.py          # Pydantic Settings (env vars)
+  state.py           # TypedDict state + Pydantic models
+  graph.py           # LangGraph StateGraph wiring
+  run.py             # CLI entry point
+  __main__.py        # python -m support
+  agents/            # 5 agents (market_data, researcher, deep_source, analyst, report_writer)
+  clients/           # tavily_client, openai_client, polymarket (Gamma API client)
+  utils/             # helpers (slug extraction), filters (score/dedup)
+  api/               # FastAPI app, routes, websocket
+  db/                # MongoDB CRUD (mongodb.py), per-agent logging (pipeline_logger.py)
+
+backend/tests/       # pytest tests per module
+  test_models.py, test_helpers.py, test_filters.py, test_market_data.py,
+  test_researcher.py, test_deep_source.py, test_analyst.py, test_report_writer.py,
+  test_graph.py, test_polymarket.py, test_api.py, test_db.py
+
+frontend/src/
+  App.tsx             # Root: 4-view state machine (input -> select -> progress -> report)
+  api.ts              # Backend API client (REST + WebSocket)
+  types.ts            # TypeScript interfaces matching backend models
+  main.tsx            # Vite entry point
+  components/
+    UrlInput.tsx       # URL input with polymarket.com validation
+    MarketSelector.tsx # Multi-market selection cards (probability, volume, outcomes)
+    ProgressTracker.tsx # 5 agent cards with real-time WebSocket status
+    ReportView.tsx     # Report rendering, execution logs, Tavily Research comparison
+    AnalysisHistory.tsx # Previous analyses sidebar
 ```
 
 ## Running
 
 ```bash
+# Backend
 cd backend
 cp .env.example .env   # Fill in API keys
 uv sync
 uv run pytest -v       # Run tests
+
+# Frontend
+cd frontend
+npm install
+npm run dev            # Dev server
+npm run build          # Production build
 ```
 
 ## Environment Variables
 
 Required: `TAVILY_API_KEY`, `OPENAI_API_KEY`, `MONGODB_URI`
 Optional: `MONGODB_DATABASE` (default: polymarket_analyzer), `OPENAI_MODEL` (default: gpt-4o-mini)
+
+---
+
+## Polymarket Client (`clients/polymarket.py`)
+
+Fetches event data from the Gamma API and provides market selection for multi-market events.
+
+### Key Functions
+
+| Function | Purpose |
+|----------|---------|
+| `fetch_event(slug)` | Async fetch event from Gamma API by slug |
+| `_is_active_market(market)` | Filter using Gamma API `active`/`closed` fields (matches Polymarket UI exactly) |
+| `parse_all_markets(event)` | Return summaries of all live markets for the selection UI |
+| `parse_market_data(event, market_id?)` | Extract normalized data for a specific market (or first market) |
+
+### Market Filtering
+
+The Gamma API returns all markets including placeholder slots ("Person B", "team A", "another outcome") and resolved/closed markets. Filtering uses two API fields:
+
+- **`active=True`** -- Real, tradeable market shown in the Polymarket UI
+- **`active=False`** -- Placeholder slot or hidden market
+- **`closed=True`** -- Resolved/settled market
+
+`_is_active_market()` keeps only markets with `active=True AND closed=False`, which matches the Polymarket UI exactly without fragile regex patterns.
 
 ---
 
@@ -214,16 +278,34 @@ All calls use `include_usage=True` for credit tracking.
 ## Tavily Best Practices Applied
 
 ### Client Architecture
-- **`get_sync_tavily()`** — `@lru_cache` singleton for extract/crawl/map
-- **`get_async_tavily()`** — New instance per call for parallel search via asyncio.gather
+- **`get_sync_tavily()`** -- `@lru_cache` singleton for extract/crawl/map
+- **`get_async_tavily()`** -- New instance per call for parallel search via asyncio.gather
 - Sync calls wrapped in `asyncio.to_thread()` to avoid blocking the event loop
 
 ### Per-Method Patterns
-- **search:** Queries <400 chars, 3-5 sub-queries for breadth, dynamic `topic` per category, `time_range` based on end_date, `exclude_domains` for Researcher / `include_domains` for Deep Source, post-filtering: score→dedup→domain dedup→LLM verify
-- **extract:** basic→advanced fallback checking `failed_results`, `query` always provided, `chunks_per_source` tuned per agent (5 for Market Data, 3 elsewhere)
+- **search:** Queries <400 chars, 3-5 sub-queries for breadth, dynamic `topic` per category, `time_range` based on end_date, `exclude_domains` for Researcher / `include_domains` for Deep Source, post-filtering: score->dedup->domain dedup->LLM verify
+- **extract:** basic->advanced fallback checking `failed_results`, `query` always provided, `chunks_per_source` tuned per agent (5 for Market Data, 3 elsewhere)
 - **crawl:** Semantic `instructions` from market question, conservative `max_depth=1`, `allow_external=False`, `exclude_paths` for irrelevant content
-- **map:** Map-then-Extract pattern (discover URLs → filter → extract), `instructions` for semantic discovery, `allow_external=False`
+- **map:** Map-then-Extract pattern (discover URLs -> filter -> extract), `instructions` for semantic discovery, `allow_external=False`
 - **research()** (comparison endpoint only): `model="mini"`, `output_schema` for structured comparison, polled via `get_research()` until complete
+
+---
+
+## Execution Logging
+
+### Tavily Call Logging
+Every Tavily API call is captured with full request/response detail:
+- `request_args`: JSON of all parameters sent to the Tavily API
+- `response_preview`: Formatted summary of the response (result count, URLs, content previews)
+- Plus: `method`, `query_or_url`, `credits`, `response_time_ms`, `result_count`
+
+### LLM Call Logging
+Every OpenAI API call is captured:
+- `prompt`: Full prompt text sent to the LLM
+- `response_text`: Full response text received
+- Plus: `purpose`, `model`, `input_tokens`, `output_tokens`, `response_time_ms`
+
+Both are accumulated in `PipelineState` via `Annotated[list[dict], operator.add]` for parallel-safe aggregation, then flushed to MongoDB `agent_logs` collection after pipeline completion.
 
 ---
 
@@ -232,84 +314,59 @@ All calls use `include_usage=True` for credit tracking.
 **Database:** `polymarket_analyzer`
 
 ### Collection: `analyses`
-One document per analysis: `polymarket_url`, `slug`, `status` (running/completed/failed), `created_at`/`completed_at`, `execution_time_ms`, `market_data`, `classification`, `articles`, `deep_sources`, `cross_platform`, `evidence_inventory`, `assessment`, `report`, `sources`, `errors`, `tavily_usage`, `tavily_research_result`/`sources`/`time_ms` (Research API comparison)
+One document per analysis: `polymarket_url`, `slug`, `status` (running/completed/failed), `created_at`/`completed_at`, `execution_time_ms`, `market_data`, `classification`, `articles`, `deep_sources`, `cross_platform`, `evidence_inventory`, `assessment`, `report`, `sources`, `errors`, `tavily_usage`, `llm_usage`, `tavily_research_result`/`tavily_research_sources`/`tavily_research_time_ms` (Research API comparison)
 
 ### Collection: `agent_logs`
-Per-agent execution: `analysis_id`, `agent_name`, `status`, `started_at`/`completed_at`, `duration_ms`, `output_summary`, `tavily_calls` (list), `llm_calls` (list), `error`, `metadata`
+Per-agent execution: `analysis_id`, `agent_name`, `status` (started/completed/failed), `started_at`/`completed_at`, `duration_ms`, `output_summary`, `tavily_calls` (list of call records with request_args/response_preview), `llm_calls` (list of call records with prompt/response_text), `error`, `metadata`
 
 ## API Endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | /analyze | Start analysis. Body: `{"url": "..."}`. Returns `{analysis_id, status}` |
+| POST | /analyze | Start analysis. Body: `{"url": "...", "market_id": "..."}` (market_id optional). Returns `{analysis_id, status}` |
+| GET | /event/markets?url=... | Fetch all live markets for a Polymarket event URL (for market selection UI) |
 | GET | /analysis/{id} | Fetch full analysis document |
-| GET | /analyses | List analyses (paginated) |
-| GET | /analysis/{id}/logs | Full execution logs |
+| GET | /analyses | List analyses (paginated, newest first) |
+| GET | /analysis/{id}/logs | Full execution logs with Tavily + LLM call details |
 | POST | /analysis/{id}/compare | Trigger Research API comparison |
-| WS | /ws/analysis/{id} | Real-time progress stream |
+| WS | /ws/analysis/{id} | Real-time progress stream (polls MongoDB every 1.5s, sends on change) |
 
 ## Frontend Design
 
-**3-view state machine:** Input → Progress → Report
+**4-view state machine:** Input -> Select -> Progress -> Report
 
-1. **Input View:** UrlInput (validates polymarket.com) + AnalysisHistory sidebar
-2. **Progress View:** 5 agent cards — pending → running → completed/failed. WebSocket-driven.
-3. **Report View:** Probability Comparison Hero (system vs. market), rendered markdown report, Execution Log Panel (timeline, per-agent cards, cost summary), Export button, "Compare with Tavily Research" tab
-
----
-
-## Implementation Milestones
-
-### Milestone 1: Project Scaffolding & Core Models
-pyproject.toml, config.py, state.py, .env.example, CLAUDE.md, .gitignore, tests/test_models.py
-
-### Milestone 2: Client Factories & Utilities
-clients/tavily_client.py, clients/openai_client.py, clients/polymarket.py, utils/helpers.py, utils/filters.py, tests/test_helpers.py, tests/test_filters.py
-
-### Milestone 3: Market Data Agent
-agents/market_data.py, tests/test_market_data.py — Polymarket API + Extract + LLM classification + UMA oracle handling
-
-### Milestone 4: Researcher Agent
-agents/researcher.py, tests/test_researcher.py — Parallel search + score filtering + dedup + LLM verification
-
-### Milestone 5: Deep Source Agent
-agents/deep_source.py, tests/test_deep_source.py — Adaptive dual-path (Path A/B) + Map + Crawl + Extract + cross-platform search
-
-### Milestone 6: Analyst + Report Writer Agents
-agents/analyst.py, agents/report_writer.py, tests/ — Gap-check → gap-fill → evidence inventory → probability assessment; markdown report with fallback
-
-### Milestone 7: LangGraph Wiring & CLI
-graph.py, run.py, __main__.py — StateGraph fan-out/fan-in, CLI with URL argument
-
-### Milestone 8: FastAPI Backend + MongoDB
-api/app.py, api/routes.py, api/websocket.py, db/mongodb.py, db/pipeline_logger.py — REST + WebSocket + CRUD + PipelineLogger + Research API comparison endpoint
-
-### Milestone 9: React Frontend
-All frontend/ files — Vite + React + Tailwind v4 + shadcn/ui. UrlInput, ProgressTracker, ReportView, AnalysisHistory, ExportButton
-
-### Milestone 10: Documentation & Deployment
-README.md, docs/ (architecture.md, database.md, deployment.md, api.md), Dockerfile, docker-compose.yml
+1. **Input View:** UrlInput (validates polymarket.com) + AnalysisHistory sidebar + feature highlights
+2. **Select View:** MarketSelector -- cards for each live market showing probability (color-coded, `<1%` for sub-1%), question, volume, outcomes, end date. Shown only for multi-market events; single-market events skip to progress. Uses `GET /event/markets` endpoint.
+3. **Progress View:** 5 agent cards -- pending -> running (spinner) -> completed/failed. WebSocket-driven with polling fallback. Shows agent output summaries and durations.
+4. **Report View:**
+   - Probability Comparison Hero: system estimate vs. market price with divergence display (shows divergence when >10pp gap)
+   - Rendered markdown report (react-markdown + remark-gfm) with numbered source references
+   - Execution Log Panel: agent-grouped timeline with expandable Tavily request/response details and LLM prompt/response details, cost summary
+   - Export button
+   - "Compare with Tavily Research" tab -- triggers Research API, shows side-by-side results
 
 ---
 
 ## Error Resilience Pattern (All Agents)
 
-1. **Top-level try/except** — Returns `{errors: [message]}` with empty defaults on failure
-2. **Extract fallback** — basic → advanced depth escalation, checks `failed_results` array
-3. **Parallel search resilience** — `asyncio.gather(return_exceptions=True)`
-4. **LLM fallbacks** — Classification→defaults; Assessment→market probability; Report→template
-5. **Map/Crawl best-effort** — Blocked domains logged and skipped; Search→Extract is the backbone
+1. **Top-level try/except** -- Returns `{errors: [message]}` with empty defaults on failure
+2. **Extract fallback** -- basic -> advanced depth escalation, checks `failed_results` array
+3. **Parallel search resilience** -- `asyncio.gather(return_exceptions=True)`
+4. **LLM fallbacks** -- Classification->defaults; Assessment->market probability; Report->template
+5. **Map/Crawl best-effort** -- Blocked domains logged and skipped; Search->Extract is the backbone
 
 ## Key Design Decisions
 
 - **5 agents** map 1:1 to research phases: collect, search, investigate, reason, write
 - **Fan-out/fan-in** matches Tavily's market-researcher pattern; parallelism cuts wall-clock time ~40%
-- **Classification drives downstream** — agents build on each other's work, not independent silos
+- **Classification drives downstream** -- agents build on each other's work, not independent silos
 - **All 4 Tavily APIs** used where each is the optimal tool (not interchangeable)
-- **Researcher excludes** prediction market domains; **Deep Source includes** them — zero overlap
+- **Researcher excludes** prediction market domains; **Deep Source includes** them -- zero overlap
 - **gpt-4o-mini** everywhere: ~$0.01/run, ~1000 runs in $10 budget
-- **Stateless backend** for horizontal scaling — all state in MongoDB
+- **Stateless backend** for horizontal scaling -- all state in MongoDB
 - **Research API comparison** is central to thesis, not a bonus feature
+- **Market selection** uses Gamma API `active`/`closed` fields to match Polymarket UI exactly
+- **Full traceability** -- every Tavily and LLM call logged with full request/response for debugging and demo
 
 ## Workflow Preferences
 
@@ -317,3 +374,24 @@ README.md, docs/ (architecture.md, database.md, deployment.md, api.md), Dockerfi
 - No `Co-Authored-By` in commit messages
 - Tests included in every milestone
 - All Tavily calls follow best practices (see `tavily-best-practices` skill references in `.claude/skills/`)
+
+---
+
+## IMPORTANT: Keeping This File Up-to-Date
+
+**This file is the single source of truth for the project's architecture.** New Claude sessions rely on it entirely to understand the codebase without re-reading every file.
+
+**When code changes affect the architecture, API contracts, data models, or component structure described in this file, update the relevant sections before committing.** Do not update for minor bug fixes or internal refactors that don't change the architecture. Specifically:
+
+- **New or changed state fields** -- update the `PipelineState` section
+- **New or changed API endpoints** -- update the API Endpoints table
+- **New or changed frontend views/components** -- update the Frontend Design section and Project Structure
+- **New or changed agents or agent behavior** -- update the Agent Details section
+- **New or changed Pydantic models** -- update the State Management section
+- **New or changed MongoDB collections/fields** -- update the MongoDB Schema section
+- **New or changed Polymarket client functions or filtering logic** -- update the Polymarket Client section
+- **New or changed logging/tracing behavior** -- update the Execution Logging section
+- **New files or directories** -- update the Project Structure section
+- **New design decisions or architectural patterns** -- update Key Design Decisions
+
+This file must remain **self-contained** -- a new session should be able to understand the full architecture, all API contracts, data flow, and design decisions by reading only this file. Do not defer to external docs or plan files for architectural context.
