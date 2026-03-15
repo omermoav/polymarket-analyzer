@@ -12,10 +12,50 @@ from polymarket_analyzer.db.mongodb import (
     create_analysis,
     fail_analysis,
     get_analysis,
+    get_or_create_user,
     list_analyses,
     update_research_comparison,
 )
 from polymarket_analyzer.db.pipeline_logger import PipelineLogger
+
+
+# --- User CRUD Tests ---
+
+
+class TestGetOrCreateUser:
+    @patch("polymarket_analyzer.db.mongodb.get_users_collection")
+    def test_creates_new_user(self, mock_coll):
+        mock_collection = MagicMock()
+        mock_collection.find_one.return_value = None
+        mock_coll.return_value = mock_collection
+
+        user = get_or_create_user("new@example.com")
+
+        assert user["email"] == "new@example.com"
+        assert user["created_at"] is not None
+        assert user["last_login"] is not None
+        mock_collection.insert_one.assert_called_once()
+
+    @patch("polymarket_analyzer.db.mongodb.get_users_collection")
+    def test_returns_existing_user(self, mock_coll):
+        mock_collection = MagicMock()
+        existing = {
+            "email": "existing@example.com",
+            "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+            "last_login": datetime(2026, 1, 1, tzinfo=timezone.utc),
+        }
+        mock_collection.find_one.return_value = existing
+        mock_coll.return_value = mock_collection
+
+        user = get_or_create_user("existing@example.com")
+
+        assert user["email"] == "existing@example.com"
+        mock_collection.insert_one.assert_not_called()
+        mock_collection.update_one.assert_called_once()
+        # Verify last_login was updated
+        update_args = mock_collection.update_one.call_args[0]
+        assert update_args[0] == {"email": "existing@example.com"}
+        assert "last_login" in update_args[1]["$set"]
 
 
 # --- MongoDB CRUD Tests ---
@@ -33,6 +73,16 @@ class TestCreateAnalysis:
         assert doc["status"] == "running"
         assert doc["created_at"] is not None
         assert doc["articles"] == []
+        assert doc["user_email"] == ""
+        mock_collection.insert_one.assert_called_once()
+
+    @patch("polymarket_analyzer.db.mongodb.get_analyses_collection")
+    def test_creates_document_with_user_email(self, mock_coll):
+        mock_collection = MagicMock()
+        mock_coll.return_value = mock_collection
+
+        doc = create_analysis("https://polymarket.com/event/test", "abc123", user_email="user@example.com")
+        assert doc["user_email"] == "user@example.com"
         mock_collection.insert_one.assert_called_once()
 
 
@@ -120,6 +170,28 @@ class TestListAnalyses:
         mock_cursor.sort.assert_called_once_with("created_at", -1)
         mock_cursor.skip.assert_called_once_with(0)
         mock_cursor.limit.assert_called_once_with(10)
+        # No user_email → empty query
+        mock_collection.find.assert_called_once_with(
+            {}, {"report": 0, "polymarket_page_content": 0}
+        )
+
+    @patch("polymarket_analyzer.db.mongodb.get_analyses_collection")
+    def test_filters_by_user_email(self, mock_coll):
+        mock_collection = MagicMock()
+        mock_cursor = MagicMock()
+        mock_cursor.sort.return_value = mock_cursor
+        mock_cursor.skip.return_value = mock_cursor
+        mock_cursor.limit.return_value = mock_cursor
+        mock_cursor.__iter__ = lambda self: iter([])
+        mock_collection.find.return_value = mock_cursor
+        mock_coll.return_value = mock_collection
+
+        list_analyses(limit=20, skip=0, user_email="user@example.com")
+
+        mock_collection.find.assert_called_once_with(
+            {"user_email": "user@example.com"},
+            {"report": 0, "polymarket_page_content": 0},
+        )
 
 
 class TestUpdateResearchComparison:

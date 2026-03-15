@@ -244,9 +244,9 @@ class PipelineState(TypedDict):
 
 ## Tech Stack
 
-- **Backend:** Python 3.12, FastAPI, LangGraph (>=1.1.0), Tavily SDK (>=0.7.20), OpenAI (>=2.20.0), pymongo[srv], Pydantic, httpx
+- **Backend:** Python 3.12, FastAPI, LangGraph (>=1.1.0), Tavily SDK (>=0.7.20), OpenAI (>=2.20.0), pymongo[srv], Pydantic, httpx, PyJWT
 - **Frontend:** React 19, Vite 6, Tailwind CSS v4 (zero-config, `@import "tailwindcss"` + `@tailwindcss/vite` plugin), shadcn/ui, TypeScript 5.9, react-markdown, remark-gfm
-- **Database:** MongoDB Atlas (analyses + agent_logs collections)
+- **Database:** MongoDB Atlas (analyses + agent_logs + users collections)
 - **Deployment:** Docker, AWS Elastic Beanstalk
 - **Dev tooling:** uv (Python), npm (Frontend), pytest + pytest-asyncio (testing)
 
@@ -262,20 +262,21 @@ backend/src/polymarket_analyzer/
   agents/            # 6 agents (market_data, researcher, deep_source, analyst, enrichment, report_writer)
   clients/           # tavily_client, openai_client, polymarket (Gamma API client)
   utils/             # helpers (slug extraction), filters (score/dedup)
-  api/               # FastAPI app, routes, websocket
+  api/               # FastAPI app, routes, websocket, auth (JWT email-only)
   db/                # MongoDB CRUD (mongodb.py), per-agent logging (pipeline_logger.py)
 
 backend/tests/       # pytest tests per module
   test_models.py, test_helpers.py, test_filters.py, test_market_data.py,
   test_researcher.py, test_deep_source.py, test_analyst.py, test_report_writer.py,
-  test_graph.py, test_polymarket.py, test_api.py, test_db.py
+  test_graph.py, test_polymarket.py, test_api.py, test_db.py, test_auth.py
 
 frontend/src/
-  App.tsx             # Root: 4-view state machine (input -> select -> progress -> report)
-  api.ts              # Backend API client (REST + WebSocket)
+  App.tsx             # Root: auth gate + 4-view state machine (input -> select -> progress -> report)
+  api.ts              # Backend API client (REST + WebSocket + auth token management)
   types.ts            # TypeScript interfaces matching backend models
   main.tsx            # Vite entry point
   components/
+    LoginPage.tsx      # Email-only login form
     UrlInput.tsx       # URL input with polymarket.com validation
     MarketSelector.tsx # Multi-market selection cards (probability, volume, outcomes)
     ProgressTracker.tsx # 5 agent cards with real-time WebSocket status
@@ -303,7 +304,7 @@ npm run build          # Production build
 ## Environment Variables
 
 Required: `TAVILY_API_KEY`, `OPENAI_API_KEY`, `MONGODB_URI`
-Optional: `MONGODB_DATABASE` (default: polymarket_analyzer), `OPENAI_MODEL` (default: gpt-4o-mini)
+Optional: `MONGODB_DATABASE` (default: polymarket_analyzer), `OPENAI_MODEL` (default: gpt-4o-mini), `JWT_SECRET` (default: change-me-in-production — must override in production)
 
 ---
 
@@ -381,29 +382,39 @@ Both are accumulated in `PipelineState` via `Annotated[list[dict], operator.add]
 
 **Database:** `polymarket_analyzer`
 
+### Collection: `users`
+One document per user: `email`, `created_at`, `last_login`. Created on first login via `get_or_create_user()`.
+
 ### Collection: `analyses`
-One document per analysis: `polymarket_url`, `slug`, `status` (running/completed/failed), `created_at`/`completed_at`, `execution_time_ms`, `market_data`, `classification`, `articles`, `deep_sources`, `cross_platform`, `evidence_inventory`, `assessment`, `report`, `sources`, `errors`, `tavily_usage`, `llm_usage`, `tavily_research_result`/`tavily_research_sources`/`tavily_research_time_ms` (Research API comparison)
+One document per analysis: `polymarket_url`, `user_email`, `slug`, `status` (running/completed/failed), `created_at`/`completed_at`, `execution_time_ms`, `market_data`, `classification`, `articles`, `deep_sources`, `cross_platform`, `evidence_inventory`, `assessment`, `report`, `sources`, `errors`, `tavily_usage`, `llm_usage`, `tavily_research_result`/`tavily_research_sources`/`tavily_research_time_ms` (Research API comparison)
 
 ### Collection: `agent_logs`
 Per-agent execution: `analysis_id`, `agent_name`, `status` (started/completed/failed), `started_at`/`completed_at`, `duration_ms`, `output_summary`, `tavily_calls` (list of call records with request_args/response_preview), `llm_calls` (list of call records with prompt/response_text), `error`, `metadata`
 
 ## API Endpoints
 
+All endpoints except auth are protected via JWT Bearer token (`Authorization: Bearer <token>`). The `get_current_user` FastAPI dependency extracts the email from the JWT on every request.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | /analyze | Start analysis. Body: `{"url": "...", "market_id": "..."}` (market_id optional). Returns `{analysis_id, status}` |
-| GET | /event/markets?url=... | Fetch all live markets for a Polymarket event URL (for market selection UI) |
-| GET | /analysis/{id} | Fetch full analysis document |
-| GET | /analyses | List analyses (paginated, newest first) |
-| GET | /analysis/{id}/logs | Full execution logs with Tavily + LLM call details |
-| POST | /analysis/{id}/compare?force=false | Trigger Research API comparison. `force=true` bypasses cache. Uses async polling: `client.research(input=..., model="mini")` -> poll `client.get_research(request_id)` until completed. Returns `{status, result, sources, time_ms}` |
+| POST | /api/auth/login | Email-only login/signup. Body: `{"email": "..."}`. Returns `{token, email}`. Creates user in DB if new. |
+| GET | /api/auth/me | Get current user email. Requires auth. |
+| POST | /api/analyze | Start analysis (requires auth). Body: `{"url": "...", "market_id": "..."}` (market_id optional). Tags analysis with `user_email`. Returns `{analysis_id, status}` |
+| GET | /api/event/markets?url=... | Fetch all live markets for a Polymarket event URL (requires auth) |
+| GET | /api/analysis/{id} | Fetch full analysis document (requires auth) |
+| GET | /api/analyses | List analyses scoped to current user (requires auth, paginated, newest first) |
+| GET | /api/analysis/{id}/logs | Full execution logs with Tavily + LLM call details (requires auth) |
+| POST | /api/analysis/{id}/compare?force=false | Trigger Research API comparison (requires auth). `force=true` bypasses cache. |
 | WS | /ws/analysis/{id} | Real-time progress stream (polls MongoDB every 1.5s, sends on change) |
 
 ## Frontend Design
 
-**4-view state machine:** Input -> Select -> Progress -> Report
+**Auth gate:** App checks localStorage for stored JWT. If absent, shows LoginPage (email-only form). On login, stores token+email in localStorage. All API calls include `Authorization: Bearer <token>`. On 401 response, clears stored auth and reloads (forces re-login). Header shows user email and logout button.
 
-1. **Input View:** UrlInput (validates polymarket.com) + AnalysisHistory sidebar + feature highlights
+**5-view state machine:** Login -> Input -> Select -> Progress -> Report
+
+0. **Login View:** LoginPage — email input, calls `POST /api/auth/login`, stores JWT in localStorage.
+1. **Input View:** UrlInput (validates polymarket.com) + AnalysisHistory sidebar (scoped to current user) + feature highlights
 2. **Select View:** MarketSelector -- cards for each live market showing probability (color-coded, `<1%` for sub-1%), question, volume, outcomes, end date. Shown only for multi-market events; single-market events skip to progress. Uses `GET /event/markets` endpoint.
 3. **Progress View:** 6 agent cards (enrichment only shown when triggered) -- pending -> running (spinner) -> completed/failed. WebSocket-driven with polling fallback. Shows agent output summaries and durations.
 4. **Report View:**
