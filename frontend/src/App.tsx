@@ -212,6 +212,10 @@ function App() {
     }
   }, [transitionToReport, pollForResult]);
 
+  const handleAnalysisUpdate = useCallback((updated: Analysis) => {
+    setAnalysis(updated);
+  }, []);
+
   const handleNewAnalysis = useCallback(() => {
     if (wsRef.current) {
       wsRef.current.close();
@@ -314,7 +318,7 @@ function App() {
         )}
 
         {view === 'report' && analysis && (
-          <ReportView analysis={analysis} onNewAnalysis={handleNewAnalysis} />
+          <ReportView analysis={analysis} onNewAnalysis={handleNewAnalysis} onAnalysisUpdate={handleAnalysisUpdate} />
         )}
       </main>
     </div>

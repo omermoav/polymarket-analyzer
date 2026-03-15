@@ -229,7 +229,7 @@ async def get_analysis_logs(analysis_id: str):
 
 
 @router.post("/analysis/{analysis_id}/compare")
-async def trigger_research_comparison(analysis_id: str):
+async def trigger_research_comparison(analysis_id: str, force: bool = False):
     """Trigger a Tavily Research API comparison for a completed analysis."""
     doc = get_analysis(analysis_id)
     if not doc:
@@ -239,7 +239,8 @@ async def trigger_research_comparison(analysis_id: str):
             status_code=400,
             detail="Analysis must be completed before comparison",
         )
-    if doc.get("tavily_research_result"):
+    # Return cached result only if it completed successfully and not forced
+    if not force and doc.get("tavily_research_result") and doc.get("tavily_research_time_ms") is not None:
         return {
             "status": "already_completed",
             "result": doc["tavily_research_result"],
@@ -267,33 +268,31 @@ async def trigger_research_comparison(analysis_id: str):
 
         start = time.time()
         response = client.research(
-            query=prompt,
+            input=prompt,
             model="mini",
-            include_sources=True,
         )
 
-        # Poll for completion
-        research_id = response.get("id")
-        if research_id:
-            for _ in range(60):  # Max 60 polls (~5 min)
-                await asyncio.sleep(5)
-                result = client.get_research(research_id)
-                if result.get("status") in ("completed", "failed"):
-                    break
+        # Poll for completion (SDK uses "request_id" field)
+        research_id = response.get("request_id") or response.get("id")
+        if not research_id:
+            raise ValueError(f"No request_id in research response: {response}")
 
-            elapsed_ms = int((time.time() - start) * 1000)
+        result = response  # fallback
+        for _ in range(60):  # Max 60 polls (~5 min)
+            await asyncio.sleep(5)
+            result = client.get_research(research_id)
+            if result.get("status") in ("completed", "failed"):
+                break
 
-            if result.get("status") == "completed":
-                research_result = result.get("report", "")
-                research_sources = result.get("sources", [])
-            else:
-                research_result = f"Research API failed: {result.get('error', 'unknown')}"
-                research_sources = []
+        elapsed_ms = int((time.time() - start) * 1000)
+
+        if result.get("status") == "completed":
+            # SDK returns "content" for the report text
+            research_result = result.get("content", result.get("report", ""))
+            research_sources = result.get("sources", [])
         else:
-            # Synchronous response (some SDK versions)
-            elapsed_ms = int((time.time() - start) * 1000)
-            research_result = response.get("report", response.get("content", str(response)))
-            research_sources = response.get("sources", [])
+            research_result = f"Research API failed: {result.get('error', 'unknown')}"
+            research_sources = []
 
         update_research_comparison(
             analysis_id, research_result, research_sources, elapsed_ms
@@ -309,5 +308,4 @@ async def trigger_research_comparison(analysis_id: str):
     except Exception as e:
         logger.exception(f"Research comparison failed for {analysis_id}")
         error_msg = f"Research API error: {str(e)}"
-        update_research_comparison(analysis_id, error_msg, [], None)
         raise HTTPException(status_code=500, detail=error_msg)

@@ -1,6 +1,6 @@
 /** API client for the Polymarket analyzer backend. */
 
-import type { Analysis, AnalyzeResponse, EventMarkets, ProgressUpdate } from './types';
+import type { Analysis, AnalyzeResponse, ComparisonResponse, EventMarkets, ProgressUpdate } from './types';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const WS_BASE = import.meta.env.VITE_WS_URL || `ws://${window.location.host}/ws`;
@@ -59,8 +59,11 @@ export async function getAnalysisLogs(id: string): Promise<{ analysis_id: string
   return response.json();
 }
 
-export async function triggerComparison(id: string): Promise<any> {
-  const response = await fetch(`${API_BASE}/analysis/${id}/compare`, {
+export async function triggerComparison(id: string, force = false): Promise<ComparisonResponse> {
+  const url = force
+    ? `${API_BASE}/analysis/${id}/compare?force=true`
+    : `${API_BASE}/analysis/${id}/compare`;
+  const response = await fetch(url, {
     method: 'POST',
   });
   if (!response.ok) {

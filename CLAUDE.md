@@ -213,6 +213,7 @@ frontend/src/
     MarketSelector.tsx # Multi-market selection cards (probability, volume, outcomes)
     ProgressTracker.tsx # 5 agent cards with real-time WebSocket status
     ReportView.tsx     # Report rendering, execution logs, Tavily Research comparison
+    ResearchComparison.tsx # Research API comparison: metrics dashboard + side-by-side reports
     AnalysisHistory.tsx # Previous analyses sidebar
 ```
 
@@ -328,7 +329,7 @@ Per-agent execution: `analysis_id`, `agent_name`, `status` (started/completed/fa
 | GET | /analysis/{id} | Fetch full analysis document |
 | GET | /analyses | List analyses (paginated, newest first) |
 | GET | /analysis/{id}/logs | Full execution logs with Tavily + LLM call details |
-| POST | /analysis/{id}/compare | Trigger Research API comparison |
+| POST | /analysis/{id}/compare?force=false | Trigger Research API comparison. `force=true` bypasses cache. Uses async polling: `client.research(input=..., model="mini")` -> poll `client.get_research(request_id)` until completed. Returns `{status, result, sources, time_ms}` |
 | WS | /ws/analysis/{id} | Real-time progress stream (polls MongoDB every 1.5s, sends on change) |
 
 ## Frontend Design
@@ -343,7 +344,7 @@ Per-agent execution: `analysis_id`, `agent_name`, `status` (started/completed/fa
    - Rendered markdown report (react-markdown + remark-gfm) with numbered source references
    - Execution Log Panel: agent-grouped timeline with expandable Tavily request/response details and LLM prompt/response details, cost summary
    - Export button
-   - "Compare with Tavily Research" tab -- triggers Research API, shows side-by-side results
+   - Research API Comparison (`ResearchComparison.tsx`): Collapsible panel with 3 states (idle/loading/done). Triggers `POST /analysis/{id}/compare`, shows metrics dashboard with 4 performance cards (time, sources, credits, report length), source coverage pills (pipeline-only/shared/research-only with domain breakdown), capabilities table (probability, evidence categorization, cross-platform, structured assessment vs narrative report + citations), and side-by-side markdown reports. "Re-run" button passes `force=true` to bypass cache. All metrics computed client-side from `Analysis` data via `computeMetrics()`. Credits shown as pipeline exact total vs Research "4-110" range (mini model doesn't report exact usage).
 
 ---
 

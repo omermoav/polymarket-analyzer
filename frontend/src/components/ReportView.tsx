@@ -7,10 +7,12 @@ import {
   Database, Globe, Layers, Search,
 } from 'lucide-react';
 import type { Analysis, LlmUsage, TavilyUsage } from '../types';
+import { ResearchComparison } from './ResearchComparison';
 
 interface ReportViewProps {
   analysis: Analysis;
   onNewAnalysis: () => void;
+  onAnalysisUpdate: (updated: Analysis) => void;
 }
 
 // --- Agent metadata for display ---
@@ -436,7 +438,7 @@ function ExecutionLog({ analysis }: { analysis: Analysis }) {
   );
 }
 
-export function ReportView({ analysis, onNewAnalysis }: ReportViewProps) {
+export function ReportView({ analysis, onNewAnalysis, onAnalysisUpdate }: ReportViewProps) {
   const handleExport = () => {
     const report = analysis.report || 'No report available';
     const blob = new Blob([report], { type: 'text/markdown' });
@@ -484,6 +486,9 @@ export function ReportView({ analysis, onNewAnalysis }: ReportViewProps) {
 
       {/* Execution Log */}
       <ExecutionLog analysis={analysis} />
+
+      {/* Research API Comparison */}
+      <ResearchComparison analysis={analysis} onAnalysisUpdate={onAnalysisUpdate} />
     </div>
   );
 }

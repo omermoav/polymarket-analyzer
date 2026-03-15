@@ -137,3 +137,35 @@ export interface EventMarkets {
   title: string;
   markets: MarketOption[];
 }
+
+export interface ComparisonMetrics {
+  pipeline: {
+    time_ms: number;
+    credits: number;
+    api_calls: number;
+    llm_calls: number;
+    source_count: number;
+    domain_count: number;
+    report_words: number;
+    sources: string[];
+    domains: string[];
+  };
+  research: {
+    time_ms: number;
+    source_count: number;
+    domain_count: number;
+    report_words: number;
+    sources: string[];
+    domains: string[];
+  };
+  overlap: { urls: string[]; domains: string[] };
+  pipeline_exclusive: { urls: string[]; domains: string[] };
+  research_exclusive: { urls: string[]; domains: string[] };
+}
+
+export interface ComparisonResponse {
+  status: string;
+  result: string;
+  sources: ResearchSource[];
+  time_ms: number | null;
+}
