@@ -1,0 +1,13 @@
+# EB should use Dockerfile, not docker-compose.yml
+docker-compose.yml
+
+# Standard ignores
+__pycache__
+*.pyc
+.venv
+node_modules
+.git
+.env
+backend/.env
+*.egg-info
+.pytest_cache
