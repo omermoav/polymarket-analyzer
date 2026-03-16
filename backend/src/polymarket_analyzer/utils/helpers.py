@@ -80,15 +80,16 @@ def format_sources_by_type(
         "cross_platform": [],
     }
 
-    # Apply same limits as the report Source Index (15/10/5) so the stored
-    # sources dict matches what the LLM had access to when writing the report.
-    for article in articles[:15]:
+    # Include ALL consulted sources (no caps) so the stored sources dict
+    # represents everything the pipeline accessed — comparable to the Research
+    # API's sources array which also lists all sources consulted.
+    for article in articles:
         url = article.get("url", "")
         if url and url not in seen:
             seen.add(url)
             sources["news"].append(url)
 
-    for ds in deep_sources[:10]:
+    for ds in deep_sources:
         url = ds.get("url", "")
         if not url or url in seen:
             continue
@@ -98,7 +99,7 @@ def format_sources_by_type(
         else:
             sources["deep_sources"].append(url)
 
-    for cp in (cross_platform or [])[:5]:
+    for cp in (cross_platform or []):
         url = cp.get("url", "")
         if url and url not in seen:
             seen.add(url)

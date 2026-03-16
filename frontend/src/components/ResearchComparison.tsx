@@ -29,32 +29,23 @@ function wordCount(text: string | null | undefined): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
-/**
- * Extract source URLs actually cited in the report's ## Sources section.
- * Parses markdown links [text](url) from the Sources section only.
- */
-function extractReportSourceUrls(report: string | null | undefined): string[] {
-  if (!report) return [];
-  // Find the ## Sources section
-  const match = report.match(/## Sources\s*\n([\s\S]*?)(?:\n---|\n## |$)/);
-  if (!match) return [];
-  const section = match[1];
-  // Extract URLs from markdown links
-  const urls = [...section.matchAll(/\]\((https?:\/\/[^\)]+)\)/g)].map(m => m[1]);
-  return [...new Set(urls)];
-}
 
 function computeMetrics(analysis: Analysis): ComparisonMetrics | null {
   if (!analysis.tavily_research_result || !analysis.tavily_research_sources) {
     return null;
   }
 
-  // Pipeline sources: extract URLs actually cited in the report's Sources section
-  // This ensures the count matches what appears in the report
-  const pipelineSources = extractReportSourceUrls(analysis.report);
+  // Pipeline sources: use all sources consulted by the pipeline (stored in analysis.sources)
+  // This matches the Research API's sources array which also lists all consulted sources
+  const sourcesObj = analysis.sources || {};
+  const pipelineSources = [
+    ...(sourcesObj.news || []),
+    ...(sourcesObj.deep_sources || []),
+    ...(sourcesObj.cross_platform || []),
+  ];
   const pipelineDomains = [...new Set(pipelineSources.map(extractDomain))];
 
-  // Research sources
+  // Research sources: from the API's sources array
   const researchSources = (analysis.tavily_research_sources || []).map(s => s.url).filter(Boolean);
   const researchUrlSet = new Set(researchSources);
   const researchDomains = [...new Set(researchSources.map(extractDomain))];
@@ -368,7 +359,7 @@ export function ResearchComparison({ analysis, onAnalysisUpdate }: ResearchCompa
             />
             <MetricCard
               icon={FileSearch}
-              label="Sources Cited"
+              label="Sources Consulted"
               pipelineValue={String(metrics.pipeline.source_count)}
               researchValue={String(metrics.research.source_count)}
             />
