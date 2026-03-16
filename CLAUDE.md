@@ -133,10 +133,10 @@ Classification drives downstream: `classification.search_queries` -> Researcher 
 
 **Steps:**
 1. Read search_queries from classification (3-5 diverse angles)
-2. Parallel async Tavily Search via `asyncio.gather(return_exceptions=True)`: `search_depth="advanced"`, dynamic `topic` via `_topic_for_category()`, `max_results=10`, `chunks_per_source=3`, dynamic `time_range` based on end_date, `exclude_domains=["metaculus.com","kalshi.com","manifold.markets","polymarket.com"]`
+2. Parallel async Tavily Search via `asyncio.gather(return_exceptions=True)`: `search_depth="advanced"`, dynamic `topic` via `topic_for_category()`, `max_results=10`, `chunks_per_source=3`, dynamic `time_range` based on end_date, `exclude_domains=["metaculus.com","kalshi.com","manifold.markets","polymarket.com"]`
 3. Score filtering: min_score=0.35
 4. URL dedup -> domain dedup (max 5 per domain)
-5. LLM batch relevance check (gpt-4o-mini, JSON mode, top 20 results)
+5. LLM batch relevance check (gpt-4o-mini, JSON mode, temperature=0.0, top 20 results, 400-char content previews, opt-out framing)
 6. Convert to Article models, cap at 15
 
 ### Agent 3: Deep Source (`agents/deep_source.py`)
@@ -149,10 +149,10 @@ Classification drives downstream: `classification.search_queries` -> Researcher 
 1. Map resolution domain -> discover URLs (limit=30, max_depth=2)
 2. Crawl resolution domain -> content with semantic instructions (max_depth=1, limit=15, chunks_per_source=3)
 3. Extract priority URLs from Map results (basic->advanced fallback, chunks_per_source=3)
-4. Cross-platform search (metaculus.com, kalshi.com, manifold.markets)
+4. Cross-platform search (metaculus.com, kalshi.com, manifold.markets) with dynamic `time_range`
 
 **Path B (UMA oracle / no resolution source):**
-1. Search authoritative domains via `CATEGORY_DOMAINS` mapping
+1. Search authoritative domains via `CATEGORY_DOMAINS` mapping with dynamic `time_range`
 2. Map best domain (best-effort -- some domains block crawlers)
 3. Crawl best domain (best-effort)
 4. Extract from map-discovered + search-discovered URLs
@@ -177,8 +177,8 @@ DEFAULT_DOMAINS = ["reuters.com", "apnews.com", "bbc.com"]
 0. **Source dedup:** Remove articles whose URLs already appear in deep_sources/cross_platform (prevents duplicate evidence inflation from parallel agents)
 1. **Gap check** (gpt-4o-mini, JSON, temp=0.2): identify single most critical info gap -> search query or null
 2. **Gap fill** (if gap found): one Tavily search with gap query (max_results=8)
-3. **Evidence inventory** (gpt-4o-mini, JSON, temp=0.1): verified_facts, unverified_signals, contradictions
-4. **Probability assessment** (gpt-4o-mini, JSON, temp=0.3): probability (0.0-1.0), confidence, reasoning, bull/bear factors, market_probability, divergence_explanation (if >10pp gap)
+3. **Evidence inventory** (gpt-4o-mini, JSON, temp=0.0): verified_facts, unverified_signals, contradictions (8K context cap for articles + deep sources)
+4. **Probability assessment** (gpt-4o-mini, JSON, temp=0.0): probability (0.0-1.0), confidence, reasoning, bull/bear factors, market_probability, divergence_explanation (if >10pp gap), 8K context cap
 5. **Fallback:** market probability with confidence="low"
 
 ### Agent 5: Enrichment (`agents/enrichment.py`)
@@ -261,7 +261,7 @@ backend/src/polymarket_analyzer/
   __main__.py        # python -m support
   agents/            # 6 agents (market_data, researcher, deep_source, analyst, enrichment, report_writer)
   clients/           # tavily_client, openai_client, polymarket (Gamma API client)
-  utils/             # helpers (slug extraction), filters (score/dedup)
+  utils/             # helpers (slug extraction, compute_time_range, topic_for_category, formatting), filters (score/dedup)
   api/               # FastAPI app, routes, websocket, auth (JWT email-only)
   db/                # MongoDB CRUD (mongodb.py), per-agent logging (pipeline_logger.py)
 

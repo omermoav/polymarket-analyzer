@@ -272,7 +272,7 @@ class TestCompareEndpoint:
         response = client.post("/api/analysis/abc/compare")
 
         assert response.status_code == 500
-        assert "API key invalid" in response.json()["detail"]
+        assert "Research API comparison failed" in response.json()["detail"]
 
     @patch("polymarket_analyzer.api.routes.create_analysis")
     def test_analyze_with_market_id(self, mock_create, client):
@@ -352,7 +352,7 @@ class TestApiErrorHandling:
         response = client.post("/api/analysis/abc/compare")
 
         assert response.status_code == 500
-        assert "request_id" in response.json()["detail"].lower() or "No request_id" in response.json()["detail"]
+        assert "Research API comparison failed" in response.json()["detail"]
 
     @patch("polymarket_analyzer.clients.polymarket.fetch_event")
     @patch("polymarket_analyzer.utils.helpers.extract_slug")
@@ -510,4 +510,4 @@ class TestJudgeEndpoint:
         response = client.post("/api/analysis/abc/judge")
 
         assert response.status_code == 500
-        assert "Model not found" in response.json()["detail"]
+        assert "LLM quality assessment failed" in response.json()["detail"]

@@ -12,7 +12,6 @@ from polymarket_analyzer.agents.analyst import (
     _gap_check,
     _gap_fill,
     _probability_assessment,
-    _topic_for_category,
     analyst_agent,
 )
 from polymarket_analyzer.state import EvidenceInventory, ProbabilityAssessment
@@ -44,23 +43,6 @@ MOCK_ASSESSMENT_JSON = json.dumps({
 
 MOCK_GAP_JSON = json.dumps({"gap_query": "latest Fed interest rate decision 2026"})
 MOCK_NO_GAP_JSON = json.dumps({"gap_query": None})
-
-
-# --- _topic_for_category ---
-
-
-class TestTopicForCategory:
-    def test_news_categories(self):
-        assert _topic_for_category("politics") == "news"
-        assert _topic_for_category("sports") == "news"
-
-    def test_finance_categories(self):
-        assert _topic_for_category("crypto") == "finance"
-        assert _topic_for_category("business") == "finance"
-
-    def test_general_fallback(self):
-        assert _topic_for_category("science") == "general"
-        assert _topic_for_category("other") == "general"
 
 
 # --- _gap_check ---

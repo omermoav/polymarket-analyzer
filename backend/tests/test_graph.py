@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from polymarket_analyzer.graph import _needs_enrichment, build_graph
+from polymarket_analyzer.graph import AGENT_TIMEOUT_SECONDS, _needs_enrichment, _wrap_agent, build_graph
 from polymarket_analyzer.state import PipelineState
 
 
@@ -688,3 +689,50 @@ class TestPipelineFailureCascading:
         assert "Report error" in result["errors"]
         # Pipeline still produced a report
         assert "Minimal Report" in result["report"]
+
+
+# --- Agent timeout tests ---
+
+
+class TestAgentTimeout:
+    def test_timeout_constant_is_reasonable(self):
+        """Timeout should be between 30s and 300s."""
+        assert 30 <= AGENT_TIMEOUT_SECONDS <= 300
+
+    @pytest.mark.asyncio
+    async def test_timeout_returns_error(self):
+        """An agent that exceeds the timeout should return an error dict, not raise."""
+
+        async def slow_agent(state):
+            await asyncio.sleep(10)  # Will be cancelled by timeout
+            return {"articles": [], "errors": []}
+
+        wrapped = _wrap_agent("test_agent", slow_agent)
+
+        with patch.object(
+            __import__("polymarket_analyzer.graph", fromlist=["AGENT_TIMEOUT_SECONDS"]),
+            "AGENT_TIMEOUT_SECONDS", 0.1,  # 100ms timeout for fast test
+        ):
+            from polymarket_analyzer import graph as graph_module
+            original = graph_module.AGENT_TIMEOUT_SECONDS
+            graph_module.AGENT_TIMEOUT_SECONDS = 0.1
+            try:
+                # Re-wrap with the patched timeout
+                wrapped = _wrap_agent("test_agent", slow_agent)
+                result = await wrapped({"analysis_id": ""})
+                assert "errors" in result
+                assert any("timed out" in e for e in result["errors"])
+            finally:
+                graph_module.AGENT_TIMEOUT_SECONDS = original
+
+    @pytest.mark.asyncio
+    async def test_fast_agent_completes_normally(self):
+        """An agent that finishes quickly should return its normal result."""
+
+        async def fast_agent(state):
+            return {"articles": [{"title": "Test"}], "errors": []}
+
+        wrapped = _wrap_agent("test_agent", fast_agent)
+        result = await wrapped({"analysis_id": ""})
+        assert result["articles"] == [{"title": "Test"}]
+        assert result["errors"] == []

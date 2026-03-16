@@ -14,7 +14,7 @@
 # Backend
 cd backend
 cp .env.example .env
-# Edit .env: add TAVILY_API_KEY, OPENAI_API_KEY, MONGODB_URI
+# Edit .env: add TAVILY_API_KEY, OPENAI_API_KEY, MONGODB_URI, JWT_SECRET
 uv sync
 
 # Frontend
@@ -38,7 +38,7 @@ npm run dev
 
 ```bash
 cd backend
-uv run pytest -v          # All tests
+uv run pytest -v              # All 326 tests
 uv run pytest -v -k test_api  # API tests only
 ```
 
@@ -100,6 +100,8 @@ eb setenv \
   MONGODB_URI="mongodb+srv://user:pass@cluster.mongodb.net/?retryWrites=true&w=majority" \
   MONGODB_DATABASE=polymarket_analyzer \
   OPENAI_MODEL=gpt-4o-mini \
+  JUDGE_MODEL=gpt-4.1-mini \
+  JWT_SECRET="your-secure-random-string-at-least-32-chars" \
   CORS_ORIGINS='["https://your-domain.com"]'
 ```
 
@@ -119,9 +121,10 @@ eb health
 ### Architecture Notes
 
 - **Stateless backend:** All state lives in MongoDB Atlas. Any instance can serve any request.
-- **Background tasks:** Pipeline runs as `asyncio.Task` within the FastAPI process. For high-traffic scaling, replace with a task queue (Celery/SQS).
+- **Authentication:** JWT tokens signed with `JWT_SECRET`. Email-only login — no passwords.
+- **Background tasks:** Pipeline runs as `asyncio.Task` within the FastAPI process. Each agent has a 120-second timeout. For high-traffic scaling, replace with a task queue (Celery/SQS).
 - **WebSocket:** Polls MongoDB for progress, not in-memory state. Clients can reconnect to any instance.
-- **Single container:** Backend serves the API; frontend builds to static files served separately or via CloudFront/S3.
+- **Single container:** Backend serves the API and static frontend files. Frontend builds to `dist/` and is served by FastAPI's `StaticFiles` mount.
 
 ### Scaling Considerations
 
@@ -130,7 +133,7 @@ eb health
 | Backend API | Elastic Beanstalk auto-scaling (stateless) |
 | Pipeline execution | Background asyncio.Task (single instance) |
 | Database | MongoDB Atlas auto-scaling |
-| Frontend | S3 + CloudFront (static files) |
+| Frontend | Served from backend container, or S3 + CloudFront |
 
 ---
 
@@ -147,7 +150,8 @@ eb health
 // Connect to your cluster and run:
 use polymarket_analyzer
 
-db.analyses.createIndex({ "created_at": -1 })
+db.users.createIndex({ "email": 1 }, { unique: true })
+db.analyses.createIndex({ "user_email": 1, "created_at": -1 })
 db.analyses.createIndex({ "status": 1 })
 db.agent_logs.createIndex({ "analysis_id": 1 })
 ```
@@ -162,11 +166,13 @@ db.agent_logs.createIndex({ "analysis_id": 1 })
 | `OPENAI_API_KEY` | Yes | — | OpenAI API key |
 | `MONGODB_URI` | Yes | `mongodb://localhost:27017` | MongoDB connection string |
 | `MONGODB_DATABASE` | No | `polymarket_analyzer` | Database name |
-| `OPENAI_MODEL` | No | `gpt-4o-mini` | LLM model |
+| `OPENAI_MODEL` | No | `gpt-4o-mini` | LLM model for pipeline agents |
+| `JUDGE_MODEL` | No | `gpt-4.1-mini` | LLM model for quality assessment judge |
+| `JWT_SECRET` | No | `change-me-in-production` | Secret for JWT signing (must override in production) |
 | `HOST` | No | `0.0.0.0` | Server bind host |
 | `PORT` | No | `8000` | Server bind port |
 | `CORS_ORIGINS` | No | `["http://localhost:5173","http://localhost:3000"]` | Allowed CORS origins |
 | `MAX_ARTICLES` | No | `15` | Max articles from Researcher |
 | `MAX_DEEP_SOURCES` | No | `15` | Max deep sources |
 | `TAVILY_TIMEOUT` | No | `60.0` | Tavily API timeout (seconds) |
-| `MIN_RELEVANCE_SCORE` | No | `0.5` | Minimum Tavily relevance score |
+| `MIN_RELEVANCE_SCORE` | No | `0.35` | Minimum Tavily relevance score |

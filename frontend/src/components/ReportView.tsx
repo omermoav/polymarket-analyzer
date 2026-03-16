@@ -17,7 +17,7 @@ interface ReportViewProps {
 
 // --- Agent metadata for display ---
 
-const AGENT_ORDER = ['market_data', 'researcher', 'deep_source', 'analyst', 'report_writer'] as const;
+const AGENT_ORDER = ['market_data', 'researcher', 'deep_source', 'analyst', 'enrichment', 'report_writer'] as const;
 
 const AGENT_META: Record<string, {
   label: string;
@@ -63,6 +63,15 @@ const AGENT_META: Record<string, {
     color: 'text-purple-400',
     badgeBg: 'bg-purple-500/10',
     badgeText: 'text-purple-400',
+  },
+  enrichment: {
+    label: 'Enrichment',
+    description: 'Strengthening evidence when confidence is low',
+    step: 'Step 3b · conditional',
+    icon: Search,
+    color: 'text-orange-400',
+    badgeBg: 'bg-orange-500/10',
+    badgeText: 'text-orange-400',
   },
   report_writer: {
     label: 'Report Writer',

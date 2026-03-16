@@ -28,6 +28,7 @@ from polymarket_analyzer.utils.helpers import (
     format_tavily_request,
     format_tavily_response,
     make_llm_usage,
+    topic_for_category,
 )
 from polymarket_analyzer.utils.filters import (
     deduplicate_by_url,
@@ -35,15 +36,6 @@ from polymarket_analyzer.utils.filters import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _topic_for_category(category: str) -> str:
-    """Choose Tavily search topic based on market category."""
-    if category in {"politics", "sports", "entertainment"}:
-        return "news"
-    if category in {"crypto", "business"}:
-        return "finance"
-    return "general"
 
 
 def _generate_enrichment_queries(
@@ -133,7 +125,7 @@ async def _enrichment_search(
 
     search_kwargs = {
         "search_depth": "advanced",
-        "topic": _topic_for_category(category),
+        "topic": topic_for_category(category),
         "max_results": 8,
         "chunks_per_source": 3,
         "include_usage": True,

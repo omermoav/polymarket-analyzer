@@ -5,17 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
 
 from polymarket_analyzer.clients.openai_client import get_openai
 from polymarket_analyzer.clients.tavily_client import get_async_tavily
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import Article, PipelineState, TavilyUsage
 from polymarket_analyzer.utils.helpers import (
+    compute_time_range,
     extract_domain,
     format_tavily_request,
     format_tavily_response,
     make_llm_usage,
+    topic_for_category,
 )
 from polymarket_analyzer.utils.filters import (
     deduplicate_by_domain,
@@ -34,43 +35,6 @@ EXCLUDED_DOMAINS = [
 ]
 
 
-def _compute_time_range(end_date: str) -> str | None:
-    """Choose time_range based on how far away the market end date is."""
-    if not end_date:
-        return "month"
-    try:
-        end = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
-        now = datetime.now(timezone.utc)
-        days_until = (end - now).days
-        if days_until <= 3:
-            return "day"
-        elif days_until <= 14:
-            return "week"
-        elif days_until <= 90:
-            return "month"
-        else:
-            return "year"
-    except (ValueError, TypeError):
-        return "month"
-
-
-def _topic_for_category(category: str) -> str:
-    """Choose Tavily search topic based on market category.
-
-    Allowed values: "general", "news", "finance".
-    - news: current events (politics, sports, entertainment)
-    - finance: crypto, business, financial markets
-    - general: science, other, unknown categories
-    """
-    news_categories = {"politics", "sports", "entertainment"}
-    finance_categories = {"crypto", "business"}
-    if category in news_categories:
-        return "news"
-    if category in finance_categories:
-        return "finance"
-    return "general"
-
-
 async def _parallel_search(
     queries: list[str], time_range: str | None, category: str = "general"
 ) -> tuple[list[dict], list[dict]]:
@@ -81,7 +45,7 @@ async def _parallel_search(
 
     search_kwargs = {
         "search_depth": "advanced",
-        "topic": _topic_for_category(category),
+        "topic": topic_for_category(category),
         "max_results": 10,
         "chunks_per_source": 3,
         "exclude_domains": EXCLUDED_DOMAINS,
@@ -143,7 +107,7 @@ def _verify_relevance(
     summaries = []
     for i, r in enumerate(to_verify):
         summaries.append(
-            f"[{i}] {r.get('title', 'Untitled')} — {r.get('content', '')[:200]}"
+            f"[{i}] {r.get('title', 'Untitled')} — {r.get('content', '')[:400]}"
         )
 
     desc_line = f"\nDescription: {description[:300]}" if description else ""
@@ -158,8 +122,9 @@ Search Results:
 {chr(10).join(summaries)}
 
 Respond with JSON: {{"relevant_indices": [0, 2, 5, ...]}}
-Only include indices of results that contain information directly useful
-for predicting the outcome of the market question."""
+Include results that provide useful context, background, or evidence for
+assessing the outcome — even if they don't directly answer the question.
+Only exclude results that are clearly unrelated to the topic."""
 
     try:
         t0 = _time.time()
@@ -167,7 +132,7 @@ for predicting the outcome of the market question."""
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
-            temperature=0.1,
+            temperature=0.0,
         )
         elapsed = int((_time.time() - t0) * 1000)
         response_text = response.choices[0].message.content
@@ -202,7 +167,7 @@ async def researcher_agent(state: PipelineState) -> dict:
             queries = [question] if question else ["market analysis"]
 
         # 2. Compute time range and topic
-        time_range = _compute_time_range(end_date)
+        time_range = compute_time_range(end_date)
         category = classification.get("category", "general")
 
         # 3. Parallel search

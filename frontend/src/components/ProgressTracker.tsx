@@ -52,8 +52,8 @@ function inferDisplayStatus(
     case 'analyst':
       return done('researcher') && done('deep_source') ? 'started' : 'pending';
     case 'enrichment':
-      // Enrichment only runs if analyst confidence is low; show as started once analyst is done
-      return done('analyst') ? 'started' : 'pending';
+      // Enrichment is conditional — never infer started, only show real backend status
+      return 'pending';
     case 'report_writer':
       // Report writer starts after analyst (or enrichment if it ran)
       return (done('analyst') && (!agents['enrichment'] || done('enrichment'))) ? 'started' : 'pending';
@@ -121,6 +121,11 @@ export function ProgressTracker({ progress }: ProgressTrackerProps) {
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-medium text-text-primary">{info.label}</span>
+                {agentName === 'enrichment' && (
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-400">
+                    Conditional
+                  </span>
+                )}
                 {displayStatus === 'started' && (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-primary/20 text-primary-light">
                     Running

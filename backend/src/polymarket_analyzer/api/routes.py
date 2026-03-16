@@ -136,7 +136,7 @@ async def start_analysis(
         )
 
     # Create analysis document
-    analysis_id = str(uuid.uuid4())[:8]
+    analysis_id = str(uuid.uuid4())[:12]
     create_analysis(request.url, analysis_id, user_email=user_email)
 
     # Run pipeline in background
@@ -188,10 +188,14 @@ async def get_event_markets(url: str, _user: str = Depends(get_current_user)):
 
 
 @router.get("/analysis/{analysis_id}")
-async def get_analysis_endpoint(analysis_id: str, _user: str = Depends(get_current_user)):
+async def get_analysis_endpoint(analysis_id: str, user_email: str = Depends(get_current_user)):
     """Fetch a single analysis by ID."""
     doc = get_analysis(analysis_id)
     if not doc:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
+    # Authorization: only the owner can view their analysis
+    if doc.get("user_email") and doc["user_email"] != user_email:
         raise HTTPException(status_code=404, detail="Analysis not found")
 
     # Convert _id to string for JSON serialization
@@ -218,10 +222,14 @@ async def list_analyses_endpoint(
 
 
 @router.get("/analysis/{analysis_id}/logs")
-async def get_analysis_logs(analysis_id: str, _user: str = Depends(get_current_user)):
+async def get_analysis_logs(analysis_id: str, user_email: str = Depends(get_current_user)):
     """Get execution logs for an analysis."""
     doc = get_analysis(analysis_id)
     if not doc:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
+    # Authorization: only the owner can view their analysis logs
+    if doc.get("user_email") and doc["user_email"] != user_email:
         raise HTTPException(status_code=404, detail="Analysis not found")
 
     pipeline_logger = PipelineLogger(analysis_id)
@@ -244,12 +252,17 @@ async def get_analysis_logs(analysis_id: str, _user: str = Depends(get_current_u
 
 @router.post("/analysis/{analysis_id}/compare")
 async def trigger_research_comparison(
-    analysis_id: str, force: bool = False, _user: str = Depends(get_current_user),
+    analysis_id: str, force: bool = False, user_email: str = Depends(get_current_user),
 ):
     """Trigger a Tavily Research API comparison for a completed analysis."""
     doc = get_analysis(analysis_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Analysis not found")
+
+    # Authorization: only the owner can trigger comparisons
+    if doc.get("user_email") and doc["user_email"] != user_email:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
     if doc.get("status") != "completed":
         raise HTTPException(
             status_code=400,
@@ -323,18 +336,25 @@ async def trigger_research_comparison(
 
     except Exception as e:
         logger.exception(f"Research comparison failed for {analysis_id}")
-        error_msg = f"Research API error: {str(e)}"
-        raise HTTPException(status_code=500, detail=error_msg)
+        raise HTTPException(
+            status_code=500,
+            detail="Research API comparison failed. Please try again.",
+        )
 
 
 @router.post("/analysis/{analysis_id}/judge")
 async def trigger_llm_judge(
-    analysis_id: str, force: bool = False, _user: str = Depends(get_current_user),
+    analysis_id: str, force: bool = False, user_email: str = Depends(get_current_user),
 ):
     """Run an LLM judge to compare the pipeline report vs Research API report."""
     doc = get_analysis(analysis_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Analysis not found")
+
+    # Authorization: only the owner can trigger judge
+    if doc.get("user_email") and doc["user_email"] != user_email:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+
     if not doc.get("tavily_research_result"):
         raise HTTPException(
             status_code=400,
@@ -407,7 +427,8 @@ Respond in JSON format:
 }}"""
 
         start = time.time()
-        response = client.chat.completions.create(
+        response = await asyncio.to_thread(
+            client.chat.completions.create,
             model=settings.judge_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
@@ -425,4 +446,7 @@ Respond in JSON format:
 
     except Exception as e:
         logger.exception(f"LLM judge failed for {analysis_id}")
-        raise HTTPException(status_code=500, detail=f"LLM judge error: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail="LLM quality assessment failed. Please try again.",
+        )

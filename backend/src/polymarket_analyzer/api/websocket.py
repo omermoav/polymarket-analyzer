@@ -21,6 +21,7 @@ AGENT_ORDER = [
     "researcher",
     "deep_source",
     "analyst",
+    "enrichment",
     "report_writer",
 ]
 
@@ -49,6 +50,9 @@ def _build_progress(analysis_id: str) -> dict:
                 "output_summary": agent_log.get("output_summary"),
                 "error": agent_log.get("error"),
             }
+        elif agent_name == "enrichment":
+            # Enrichment is conditional — only include when it actually runs
+            continue
         else:
             agents[agent_name] = {"status": "pending"}
 

@@ -31,6 +31,48 @@ def extract_domain(url: str) -> str:
     return domain
 
 
+def compute_time_range(end_date: str) -> str | None:
+    """Choose Tavily search time_range based on how far away the market end date is.
+
+    Returns: "day", "week", "month", or "year".
+    """
+    from datetime import datetime, timezone
+
+    if not end_date:
+        return "month"
+    try:
+        end = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+        now = datetime.now(timezone.utc)
+        days_until = (end - now).days
+        if days_until <= 3:
+            return "day"
+        elif days_until <= 14:
+            return "week"
+        elif days_until <= 90:
+            return "month"
+        else:
+            return "year"
+    except (ValueError, TypeError):
+        return "month"
+
+
+def topic_for_category(category: str) -> str:
+    """Choose Tavily search topic based on market category.
+
+    Allowed values: "general", "news", "finance".
+    - news: current events (politics, sports, entertainment)
+    - finance: crypto, business, financial markets
+    - general: science, other, unknown categories
+    """
+    news_categories = {"politics", "sports", "entertainment"}
+    finance_categories = {"crypto", "business"}
+    if category in news_categories:
+        return "news"
+    if category in finance_categories:
+        return "finance"
+    return "general"
+
+
 def format_articles_context(articles: list[dict]) -> str:
     """Format articles into a text block for LLM context."""
     if not articles:

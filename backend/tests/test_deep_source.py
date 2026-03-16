@@ -17,7 +17,6 @@ from polymarket_analyzer.agents.deep_source import (
     _tavily_crawl,
     _tavily_extract,
     _tavily_map,
-    _topic_for_category,
     deep_source_agent,
 )
 
@@ -134,25 +133,6 @@ MOCK_SEARCH_AUTHORITATIVE = {
     "response_time": 1.3,
     "usage": {"search_api_credits": 2},
 }
-
-
-# --- _topic_for_category ---
-
-
-class TestTopicForCategory:
-    def test_news_categories(self):
-        assert _topic_for_category("politics") == "news"
-        assert _topic_for_category("sports") == "news"
-        assert _topic_for_category("entertainment") == "news"
-
-    def test_finance_categories(self):
-        assert _topic_for_category("crypto") == "finance"
-        assert _topic_for_category("business") == "finance"
-
-    def test_general_fallback(self):
-        assert _topic_for_category("science") == "general"
-        assert _topic_for_category("other") == "general"
-        assert _topic_for_category("unknown") == "general"
 
 
 # --- Constants ---
@@ -687,9 +667,9 @@ class TestDeepSourceAgent:
         state["classification"]["category"] = "crypto"
         await deep_source_agent(state)
 
-        # Verify authoritative_search was called with "crypto" category
+        # Verify authoritative_search was called with "crypto" category and time_range
         mock_auth.assert_called_once_with(
-            "Will X happen by end of 2026?", "crypto"
+            "Will X happen by end of 2026?", "crypto", time_range="month",
         )
 
 

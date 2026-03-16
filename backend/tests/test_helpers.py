@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 from polymarket_analyzer.utils.helpers import (
+    compute_time_range,
     extract_domain,
     extract_slug,
     format_articles_context,
@@ -11,7 +12,56 @@ from polymarket_analyzer.utils.helpers import (
     format_tavily_request,
     format_tavily_response,
     make_llm_usage,
+    topic_for_category,
 )
+
+
+class TestComputeTimeRange:
+    def test_empty_date(self):
+        assert compute_time_range("") == "month"
+
+    def test_near_future(self):
+        from datetime import datetime, timedelta, timezone
+
+        near = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        assert compute_time_range(near) == "day"
+
+    def test_week_range(self):
+        from datetime import datetime, timedelta, timezone
+
+        week = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+        assert compute_time_range(week) == "week"
+
+    def test_month_range(self):
+        from datetime import datetime, timedelta, timezone
+
+        month = (datetime.now(timezone.utc) + timedelta(days=45)).isoformat()
+        assert compute_time_range(month) == "month"
+
+    def test_year_range(self):
+        from datetime import datetime, timedelta, timezone
+
+        far = (datetime.now(timezone.utc) + timedelta(days=200)).isoformat()
+        assert compute_time_range(far) == "year"
+
+    def test_invalid_date(self):
+        assert compute_time_range("not-a-date") == "month"
+
+
+class TestTopicForCategory:
+    def test_news_categories(self):
+        assert topic_for_category("politics") == "news"
+        assert topic_for_category("sports") == "news"
+        assert topic_for_category("entertainment") == "news"
+
+    def test_finance_categories(self):
+        assert topic_for_category("crypto") == "finance"
+        assert topic_for_category("business") == "finance"
+
+    def test_general_fallback(self):
+        assert topic_for_category("science") == "general"
+        assert topic_for_category("other") == "general"
+        assert topic_for_category("unknown") == "general"
 
 
 class TestExtractSlug:

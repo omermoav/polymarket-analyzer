@@ -20,9 +20,11 @@ from polymarket_analyzer.clients.tavily_client import get_async_tavily, get_sync
 from polymarket_analyzer.config import get_settings
 from polymarket_analyzer.state import DeepSource, PipelineState, TavilyUsage
 from polymarket_analyzer.utils.helpers import (
+    compute_time_range,
     extract_domain,
     format_tavily_request,
     format_tavily_response,
+    topic_for_category,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,18 +51,6 @@ EXCLUDED_PATHS = [
     "/about/.*",
     "/contact/.*",
 ]
-
-
-def _topic_for_category(category: str) -> str:
-    """Choose Tavily search topic based on market category.
-
-    Allowed values: "general", "news", "finance".
-    """
-    if category in {"politics", "sports", "entertainment"}:
-        return "news"
-    if category in {"crypto", "business"}:
-        return "finance"
-    return "general"
 
 
 async def _tavily_map(url: str, question: str) -> tuple[list[str], list[dict]]:
@@ -219,7 +209,7 @@ async def _tavily_extract(
 
 
 async def _cross_platform_search(
-    question: str,
+    question: str, time_range: str | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Search cross-platform prediction markets. Returns (results, usage)."""
     client = get_async_tavily()
@@ -227,12 +217,14 @@ async def _cross_platform_search(
 
     search_kwargs = dict(
         query=question, search_depth="advanced", topic="general",
-        max_results=8, include_domains=CROSS_PLATFORM_DOMAINS,
+        max_results=8, chunks_per_source=3,
+        include_domains=CROSS_PLATFORM_DOMAINS,
     )
+    if time_range:
+        search_kwargs["time_range"] = time_range
     try:
         response = await client.search(
-            question, search_depth="advanced", topic="general",
-            max_results=8, include_domains=CROSS_PLATFORM_DOMAINS,
+            **search_kwargs,
             include_usage=True,
         )
         results = response.get("results", [])
@@ -259,7 +251,7 @@ async def _cross_platform_search(
 
 
 async def _authoritative_search(
-    question: str, category: str
+    question: str, category: str, time_range: str | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Search category-specific authoritative domains (Path B). Returns (results, usage)."""
     client = get_async_tavily()
@@ -268,14 +260,15 @@ async def _authoritative_search(
 
     search_kwargs = dict(
         query=question, search_depth="advanced",
-        topic=_topic_for_category(category),
-        max_results=10, include_domains=domains,
+        topic=topic_for_category(category),
+        max_results=10, chunks_per_source=3,
+        include_domains=domains,
     )
+    if time_range:
+        search_kwargs["time_range"] = time_range
     try:
         response = await client.search(
-            question, search_depth="advanced",
-            topic=_topic_for_category(category),
-            max_results=10, include_domains=domains,
+            **search_kwargs,
             include_usage=True,
         )
         results = response.get("results", [])
@@ -345,6 +338,8 @@ async def deep_source_agent(state: PipelineState) -> dict:
         resolution_domain = classification.get("resolution_domain")
         resolution_url = market_data.get("resolution_source_url", "")
         category = classification.get("category", "general")
+        end_date = market_data.get("end_date", "")
+        time_range = compute_time_range(end_date)
 
         all_deep_sources: list[dict] = []
         tavily_usage: list[dict] = []
@@ -391,7 +386,7 @@ async def deep_source_agent(state: PipelineState) -> dict:
 
             # 1. Search authoritative sources for this category
             auth_results, auth_usage = await _authoritative_search(
-                question, category
+                question, category, time_range=time_range,
             )
             tavily_usage.extend(auth_usage)
 
@@ -447,7 +442,9 @@ async def deep_source_agent(state: PipelineState) -> dict:
                 )
 
         # --- Both paths: Cross-platform comparison ---
-        cross_results, cross_usage = await _cross_platform_search(question)
+        cross_results, cross_usage = await _cross_platform_search(
+            question, time_range=time_range,
+        )
         tavily_usage.extend(cross_usage)
         cross_platform = _results_to_deep_sources(
             cross_results,

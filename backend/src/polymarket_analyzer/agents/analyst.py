@@ -28,18 +28,10 @@ from polymarket_analyzer.utils.helpers import (
     format_tavily_request,
     format_tavily_response,
     make_llm_usage,
+    topic_for_category,
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _topic_for_category(category: str) -> str:
-    """Choose Tavily search topic based on market category."""
-    if category in {"politics", "sports", "entertainment"}:
-        return "news"
-    if category in {"crypto", "business"}:
-        return "finance"
-    return "general"
 
 
 def _gap_check(
@@ -99,14 +91,12 @@ async def _gap_fill(
 
     search_kwargs = dict(
         query=query, search_depth="advanced",
-        topic=_topic_for_category(category),
+        topic=topic_for_category(category),
         max_results=8, chunks_per_source=3,
     )
     try:
         response = await client.search(
-            query, search_depth="advanced",
-            topic=_topic_for_category(category),
-            max_results=8, chunks_per_source=3,
+            **search_kwargs,
             include_usage=True,
         )
         results = response.get("results", [])
@@ -177,7 +167,7 @@ Respond with JSON:
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
-            temperature=0.1,
+            temperature=0.0,
         )
         elapsed = int((_time.time() - t0) * 1000)
         response_text = response.choices[0].message.content
@@ -219,10 +209,10 @@ EVIDENCE INVENTORY:
 {evidence_summary[:5000]}
 
 ADDITIONAL CONTEXT (articles):
-{articles_ctx[:4000]}
+{articles_ctx[:8000]}
 
 ADDITIONAL CONTEXT (deep sources):
-{deep_sources_ctx[:4000]}
+{deep_sources_ctx[:8000]}
 
 Provide your independent probability assessment. Do NOT simply echo the market probability — use the evidence to form your own estimate.
 
@@ -251,7 +241,7 @@ Rules:
             model=settings.openai_model,
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
-            temperature=0.3,
+            temperature=0.0,
         )
         elapsed = int((_time.time() - t0) * 1000)
         response_text = response.choices[0].message.content

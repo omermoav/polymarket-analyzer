@@ -11,7 +11,6 @@ from polymarket_analyzer.agents.enrichment import (
     _enrichment_search,
     _generate_enrichment_queries,
     _rebuild_evidence_and_assessment,
-    _topic_for_category,
     enrichment_agent,
 )
 from polymarket_analyzer.state import EvidenceInventory, ProbabilityAssessment
@@ -69,25 +68,6 @@ def _base_state() -> dict:
             "contradictions": [],
         },
     }
-
-
-# --- _topic_for_category ---
-
-
-class TestTopicForCategory:
-    def test_news_categories(self):
-        assert _topic_for_category("politics") == "news"
-        assert _topic_for_category("sports") == "news"
-        assert _topic_for_category("entertainment") == "news"
-
-    def test_finance_categories(self):
-        assert _topic_for_category("crypto") == "finance"
-        assert _topic_for_category("business") == "finance"
-
-    def test_default_category(self):
-        assert _topic_for_category("science") == "general"
-        assert _topic_for_category("other") == "general"
-        assert _topic_for_category("unknown") == "general"
 
 
 # --- _generate_enrichment_queries ---

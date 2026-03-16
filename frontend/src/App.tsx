@@ -311,7 +311,7 @@ function AuthenticatedApp({ userEmail, onLogout }: { userEmail: string; onLogout
               {/* Feature highlights */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-16 max-w-2xl mx-auto">
                 {[
-                  { title: '5 AI Agents', desc: 'Specialized pipeline for deep analysis' },
+                  { title: '6 AI Agents', desc: 'Specialized pipeline for deep analysis' },
                   { title: 'Cross-Platform', desc: 'Compare across prediction markets' },
                   { title: 'Full Traceability', desc: 'Every API call logged and inspectable' },
                 ].map((f) => (

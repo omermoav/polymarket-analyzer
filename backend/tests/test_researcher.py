@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from polymarket_analyzer.agents.researcher import (
-    _compute_time_range,
     _parallel_search,
     _verify_relevance,
     researcher_agent,
@@ -42,41 +41,6 @@ MOCK_SEARCH_RESPONSE = {
 }
 
 MOCK_VERIFICATION_JSON = json.dumps({"relevant_indices": [0, 1]})
-
-
-# --- _compute_time_range ---
-
-
-class TestComputeTimeRange:
-    def test_empty_date(self):
-        assert _compute_time_range("") == "month"
-
-    def test_near_future(self):
-        from datetime import datetime, timedelta, timezone
-
-        near = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
-        assert _compute_time_range(near) == "day"
-
-    def test_week_range(self):
-        from datetime import datetime, timedelta, timezone
-
-        week = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
-        assert _compute_time_range(week) == "week"
-
-    def test_month_range(self):
-        from datetime import datetime, timedelta, timezone
-
-        month = (datetime.now(timezone.utc) + timedelta(days=45)).isoformat()
-        assert _compute_time_range(month) == "month"
-
-    def test_year_range(self):
-        from datetime import datetime, timedelta, timezone
-
-        far = (datetime.now(timezone.utc) + timedelta(days=200)).isoformat()
-        assert _compute_time_range(far) == "year"
-
-    def test_invalid_date(self):
-        assert _compute_time_range("not-a-date") == "month"
 
 
 # --- _parallel_search ---

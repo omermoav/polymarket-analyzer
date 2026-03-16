@@ -8,6 +8,7 @@ Topology (fan-out/fan-in DAG with conditional enrichment):
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 
@@ -57,8 +58,11 @@ def _make_summary(agent_name: str, result: dict) -> str:
     return "Completed"
 
 
+AGENT_TIMEOUT_SECONDS = 120  # Per-agent timeout (2 minutes)
+
+
 def _wrap_agent(agent_name: str, agent_fn):
-    """Wrap an agent function with PipelineLogger start/complete/error calls."""
+    """Wrap an agent function with timeout and PipelineLogger start/complete/error calls."""
 
     @functools.wraps(agent_fn)
     async def wrapper(state: PipelineState) -> dict:
@@ -74,7 +78,9 @@ def _wrap_agent(agent_name: str, agent_fn):
                 pl = None
 
         try:
-            result = await agent_fn(state)
+            result = await asyncio.wait_for(
+                agent_fn(state), timeout=AGENT_TIMEOUT_SECONDS,
+            )
 
             if pl:
                 try:
@@ -87,6 +93,16 @@ def _wrap_agent(agent_name: str, agent_fn):
                     logger.warning(f"Failed to log agent complete for {agent_name}: {e}")
 
             return result
+
+        except asyncio.TimeoutError:
+            msg = f"{agent_name} timed out after {AGENT_TIMEOUT_SECONDS}s"
+            logger.error(msg)
+            if pl:
+                try:
+                    pl.log_agent_error(agent_name, msg)
+                except Exception:
+                    pass
+            return {"errors": [msg]}
 
         except Exception as e:
             if pl:
@@ -110,7 +126,7 @@ def _needs_enrichment(state: PipelineState) -> str:
 
 
 def build_graph() -> StateGraph:
-    """Build the LangGraph StateGraph with conditional enrichment.
+    """Build the LangGraph StateGraph with fan-out/fan-in topology and conditional enrichment.
 
     Topology:
         START → market_data → [researcher, deep_source] (parallel)
