@@ -22,6 +22,7 @@ def client():
             mongodb_uri="mongodb://localhost:27017",
             mongodb_database="test_db",
             openai_model="gpt-4o-mini",
+            judge_model="gpt-4.1-mini",
             jwt_secret="test-secret",
             host="0.0.0.0",
             port=8000,
@@ -395,3 +396,118 @@ class TestApiNetworkResilience:
         response = client.get("/api/event/markets?url=https://polymarket.com/event/test")
 
         assert response.status_code == 502
+
+
+# --- LLM Judge tests ---
+
+
+MOCK_JUDGE_JSON = (
+    '{"dimensions": [{"name": "Factual Accuracy", "pipeline_score": 7, '
+    '"research_score": 6, "explanation": "Pipeline better sourced"}], '
+    '"pipeline_overall": 7, "research_overall": 6, '
+    '"verdict": "Pipeline provides better analysis."}'
+)
+
+
+class TestJudgeEndpoint:
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_not_found(self, mock_get, client):
+        mock_get.return_value = None
+        response = client.post("/api/analysis/missing/judge")
+        assert response.status_code == 404
+
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_no_research_result(self, mock_get, client):
+        mock_get.return_value = {"_id": "abc", "tavily_research_result": None}
+        response = client.post("/api/analysis/abc/judge")
+        assert response.status_code == 400
+        assert "Research API" in response.json()["detail"]
+
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_cached_result(self, mock_get, client):
+        mock_get.return_value = {
+            "_id": "abc",
+            "tavily_research_result": "report",
+            "llm_judge_result": {
+                "pipeline_overall": 7,
+                "research_overall": 6,
+                "verdict": "Cached",
+                "dimensions": [],
+                "model": "gpt-4.1-mini",
+                "time_ms": 2000,
+            },
+        }
+        response = client.post("/api/analysis/abc/judge")
+        assert response.status_code == 200
+        assert response.json()["verdict"] == "Cached"
+
+    @patch("polymarket_analyzer.api.routes.update_judge_result")
+    @patch("polymarket_analyzer.clients.openai_client.get_openai")
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_successful_judge(self, mock_get, mock_openai_fn, mock_update, client):
+        mock_get.return_value = {
+            "_id": "abc",
+            "status": "completed",
+            "tavily_research_result": "Research report text",
+            "llm_judge_result": None,
+            "report": "Pipeline report text",
+            "market_data": {"question": "Will X?", "probability": 0.65},
+        }
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock(message=MagicMock(content=MOCK_JUDGE_JSON))]
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_fn.return_value = mock_client
+
+        response = client.post("/api/analysis/abc/judge")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["pipeline_overall"] == 7
+        assert data["research_overall"] == 6
+        assert data["model"] == "gpt-4.1-mini"
+        assert "time_ms" in data
+        mock_update.assert_called_once()
+
+    @patch("polymarket_analyzer.api.routes.update_judge_result")
+    @patch("polymarket_analyzer.clients.openai_client.get_openai")
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_force_bypasses_cache(self, mock_get, mock_openai_fn, mock_update, client):
+        mock_get.return_value = {
+            "_id": "abc",
+            "status": "completed",
+            "tavily_research_result": "Research report",
+            "llm_judge_result": {"pipeline_overall": 5, "verdict": "Old"},
+            "report": "Pipeline report",
+            "market_data": {"question": "Q?", "probability": 0.5},
+        }
+        mock_client = MagicMock()
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock(message=MagicMock(content=MOCK_JUDGE_JSON))]
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_openai_fn.return_value = mock_client
+
+        response = client.post("/api/analysis/abc/judge?force=true")
+
+        assert response.status_code == 200
+        assert response.json()["pipeline_overall"] == 7  # New result, not cached 5
+        mock_client.chat.completions.create.assert_called_once()
+
+    @patch("polymarket_analyzer.clients.openai_client.get_openai")
+    @patch("polymarket_analyzer.api.routes.get_analysis")
+    def test_llm_failure(self, mock_get, mock_openai_fn, client):
+        mock_get.return_value = {
+            "_id": "abc",
+            "tavily_research_result": "Research report",
+            "llm_judge_result": None,
+            "report": "Pipeline report",
+            "market_data": {"question": "Q?", "probability": 0.5},
+        }
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.side_effect = Exception("Model not found")
+        mock_openai_fn.return_value = mock_client
+
+        response = client.post("/api/analysis/abc/judge")
+
+        assert response.status_code == 500
+        assert "Model not found" in response.json()["detail"]

@@ -1,6 +1,6 @@
 /** API client for the Polymarket analyzer backend. */
 
-import type { Analysis, AnalyzeResponse, ComparisonResponse, EventMarkets, LoginResponse, ProgressUpdate } from './types';
+import type { Analysis, AnalyzeResponse, ComparisonResponse, EventMarkets, JudgeResult, LoginResponse, ProgressUpdate } from './types';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const WS_PROTOCOL = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -126,6 +126,17 @@ export async function triggerComparison(id: string, force = false): Promise<Comp
     headers: authHeaders(),
   });
   return handleResponse<ComparisonResponse>(response);
+}
+
+export async function triggerJudge(id: string, force = false): Promise<JudgeResult> {
+  const url = force
+    ? `${API_BASE}/analysis/${id}/judge?force=true`
+    : `${API_BASE}/analysis/${id}/judge`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  return handleResponse<JudgeResult>(response);
 }
 
 export function connectWebSocket(

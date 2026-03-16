@@ -14,6 +14,7 @@ from polymarket_analyzer.db.mongodb import (
     get_analysis,
     get_or_create_user,
     list_analyses,
+    update_judge_result,
     update_research_comparison,
 )
 from polymarket_analyzer.db.pipeline_logger import PipelineLogger
@@ -213,6 +214,32 @@ class TestUpdateResearchComparison:
         assert update["tavily_research_result"] == "Research result text"
         assert len(update["tavily_research_sources"]) == 1
         assert update["tavily_research_time_ms"] == 10000
+
+
+class TestUpdateJudgeResult:
+    @patch("polymarket_analyzer.db.mongodb.get_analyses_collection")
+    def test_updates_judge_fields(self, mock_coll):
+        mock_collection = MagicMock()
+        mock_coll.return_value = mock_collection
+
+        judge_result = {
+            "dimensions": [
+                {"name": "Factual Accuracy", "pipeline_score": 7, "research_score": 6, "explanation": "..."},
+            ],
+            "pipeline_overall": 7,
+            "research_overall": 6,
+            "verdict": "Pipeline is better.",
+            "model": "gpt-4.1-mini",
+            "time_ms": 3000,
+        }
+        update_judge_result("abc123", judge_result)
+
+        mock_collection.update_one.assert_called_once()
+        call_args = mock_collection.update_one.call_args
+        assert call_args[0][0] == {"_id": "abc123"}
+        update = call_args[0][1]["$set"]
+        assert update["llm_judge_result"]["pipeline_overall"] == 7
+        assert update["llm_judge_result"]["model"] == "gpt-4.1-mini"
 
 
 # --- PipelineLogger Tests ---

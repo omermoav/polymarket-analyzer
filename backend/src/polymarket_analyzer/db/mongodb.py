@@ -107,6 +107,8 @@ def create_analysis(polymarket_url: str, analysis_id: str, user_email: str = "")
         "tavily_research_result": None,
         "tavily_research_sources": None,
         "tavily_research_time_ms": None,
+        # LLM judge comparison (populated separately)
+        "llm_judge_result": None,
     }
     get_analyses_collection().insert_one(doc)
     return doc
@@ -171,6 +173,14 @@ def list_analyses(limit: int = 20, skip: int = 0, user_email: str = "") -> list[
         .limit(limit)
     )
     return list(cursor)
+
+
+def update_judge_result(analysis_id: str, judge_result: dict) -> None:
+    """Update analysis with LLM judge comparison result."""
+    get_analyses_collection().update_one(
+        {"_id": analysis_id},
+        {"$set": {"llm_judge_result": judge_result}},
+    )
 
 
 def update_research_comparison(

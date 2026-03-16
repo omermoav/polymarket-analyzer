@@ -17,6 +17,7 @@ from polymarket_analyzer.db.mongodb import (
     fail_analysis,
     get_analysis,
     list_analyses,
+    update_judge_result,
     update_research_comparison,
 )
 from polymarket_analyzer.db.pipeline_logger import PipelineLogger
@@ -324,3 +325,104 @@ async def trigger_research_comparison(
         logger.exception(f"Research comparison failed for {analysis_id}")
         error_msg = f"Research API error: {str(e)}"
         raise HTTPException(status_code=500, detail=error_msg)
+
+
+@router.post("/analysis/{analysis_id}/judge")
+async def trigger_llm_judge(
+    analysis_id: str, force: bool = False, _user: str = Depends(get_current_user),
+):
+    """Run an LLM judge to compare the pipeline report vs Research API report."""
+    doc = get_analysis(analysis_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    if not doc.get("tavily_research_result"):
+        raise HTTPException(
+            status_code=400,
+            detail="Research API comparison must be run first",
+        )
+
+    # Return cached result unless forced
+    if not force and doc.get("llm_judge_result"):
+        return doc["llm_judge_result"]
+
+    try:
+        import json
+
+        from polymarket_analyzer.clients.openai_client import get_openai
+        from polymarket_analyzer.config import get_settings
+
+        settings = get_settings()
+        client = get_openai()
+
+        market_data = doc.get("market_data", {})
+        question = market_data.get("question", "Unknown")
+        probability = market_data.get("probability", 0)
+
+        pipeline_report = doc.get("report", "")
+        research_report = doc.get("tavily_research_result", "")
+
+        # Build the judge prompt
+        prompt = f"""You are an expert evaluator comparing two research reports about a prediction market question.
+
+## Market Question
+"{question}"
+Current market probability: {probability:.0%}
+
+## Report A: Multi-Agent Pipeline Report
+{pipeline_report[:12000]}
+
+## Report B: Research API Report
+{research_report[:12000]}
+
+## Evaluation Instructions
+
+Score each report on the following 5 dimensions (1-10 scale). Be rigorous, objective, and fair.
+For each dimension, provide a score for BOTH reports and a brief explanation.
+
+**Dimensions:**
+1. **Factual Accuracy & Evidence Quality**: Are claims grounded in cited, verifiable sources? Is evidence concrete (data, quotes, dates) rather than vague? Are sources authoritative?
+2. **Analytical Depth**: Does the report go beyond summarizing news to provide genuine reasoning? Does it consider multiple perspectives, bull/bear cases, and uncertainties?
+3. **Source Diversity & Coverage**: Does the report draw from a variety of independent sources and perspectives? Are primary/authoritative sources used (not just news aggregators)?
+4. **Structure & Clarity**: Is the report well-organized, easy to follow, with clear sections? Is the writing concise and professional?
+5. **Actionability**: How useful is this report for someone deciding whether to trade on this market? Does it provide a clear probability assessment with supporting reasoning?
+
+After scoring all dimensions, provide:
+- An **overall score** (1-10) for each report (not a simple average — weight dimensions by importance for the prediction market use case)
+- A **verdict** (2-3 sentences): which report is more useful and why, noting key strengths and weaknesses of each
+
+Respond in JSON format:
+{{
+  "dimensions": [
+    {{
+      "name": "Factual Accuracy & Evidence Quality",
+      "pipeline_score": <int 1-10>,
+      "research_score": <int 1-10>,
+      "explanation": "<brief comparison>"
+    }},
+    // ... all 5 dimensions
+  ],
+  "pipeline_overall": <int 1-10>,
+  "research_overall": <int 1-10>,
+  "verdict": "<2-3 sentence summary>"
+}}"""
+
+        start = time.time()
+        response = client.chat.completions.create(
+            model=settings.judge_model,
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"},
+            temperature=0.3,
+        )
+        elapsed_ms = int((time.time() - start) * 1000)
+
+        raw = response.choices[0].message.content
+        result = json.loads(raw)
+        result["model"] = settings.judge_model
+        result["time_ms"] = elapsed_ms
+
+        update_judge_result(analysis_id, result)
+        return result
+
+    except Exception as e:
+        logger.exception(f"LLM judge failed for {analysis_id}")
+        raise HTTPException(status_code=500, detail=f"LLM judge error: {str(e)}")

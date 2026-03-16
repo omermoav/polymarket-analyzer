@@ -281,7 +281,7 @@ frontend/src/
     MarketSelector.tsx # Multi-market selection cards (probability, volume, outcomes)
     ProgressTracker.tsx # 5 agent cards with real-time WebSocket status
     ReportView.tsx     # Report rendering, execution logs, Tavily Research comparison
-    ResearchComparison.tsx # Research API comparison: metrics dashboard + side-by-side reports
+    ResearchComparison.tsx # Research API comparison: metrics dashboard + side-by-side reports + LLM judge
     AnalysisHistory.tsx # Previous analyses sidebar
 ```
 
@@ -304,7 +304,7 @@ npm run build          # Production build
 ## Environment Variables
 
 Required: `TAVILY_API_KEY`, `OPENAI_API_KEY`, `MONGODB_URI`
-Optional: `MONGODB_DATABASE` (default: polymarket_analyzer), `OPENAI_MODEL` (default: gpt-4o-mini), `JWT_SECRET` (default: change-me-in-production — must override in production)
+Optional: `MONGODB_DATABASE` (default: polymarket_analyzer), `OPENAI_MODEL` (default: gpt-4o-mini), `JUDGE_MODEL` (default: gpt-4.1-mini — used for LLM judge comparison), `JWT_SECRET` (default: change-me-in-production — must override in production)
 
 ---
 
@@ -386,7 +386,7 @@ Both are accumulated in `PipelineState` via `Annotated[list[dict], operator.add]
 One document per user: `email`, `created_at`, `last_login`. Created on first login via `get_or_create_user()`.
 
 ### Collection: `analyses`
-One document per analysis: `polymarket_url`, `user_email`, `slug`, `status` (running/completed/failed), `created_at`/`completed_at`, `execution_time_ms`, `market_data`, `classification`, `articles`, `deep_sources`, `cross_platform`, `evidence_inventory`, `assessment`, `report`, `sources`, `errors`, `tavily_usage`, `llm_usage`, `tavily_research_result`/`tavily_research_sources`/`tavily_research_time_ms` (Research API comparison)
+One document per analysis: `polymarket_url`, `user_email`, `slug`, `status` (running/completed/failed), `created_at`/`completed_at`, `execution_time_ms`, `market_data`, `classification`, `articles`, `deep_sources`, `cross_platform`, `evidence_inventory`, `assessment`, `report`, `sources`, `errors`, `tavily_usage`, `llm_usage`, `tavily_research_result`/`tavily_research_sources`/`tavily_research_time_ms` (Research API comparison), `llm_judge_result` (LLM judge comparison — dimensions, scores, verdict, model, time_ms)
 
 ### Collection: `agent_logs`
 Per-agent execution: `analysis_id`, `agent_name`, `status` (started/completed/failed), `started_at`/`completed_at`, `duration_ms`, `output_summary`, `tavily_calls` (list of call records with request_args/response_preview), `llm_calls` (list of call records with prompt/response_text), `error`, `metadata`
@@ -405,6 +405,7 @@ All endpoints except auth are protected via JWT Bearer token (`Authorization: Be
 | GET | /api/analyses | List analyses scoped to current user (requires auth, paginated, newest first) |
 | GET | /api/analysis/{id}/logs | Full execution logs with Tavily + LLM call details (requires auth) |
 | POST | /api/analysis/{id}/compare?force=false | Trigger Research API comparison (requires auth). `force=true` bypasses cache. |
+| POST | /api/analysis/{id}/judge?force=false | Run LLM judge comparison of pipeline vs Research reports (requires auth). Uses `judge_model` (gpt-4.1-mini). `force=true` bypasses cache. |
 | WS | /ws/analysis/{id} | Real-time progress stream (polls MongoDB every 1.5s, sends on change) |
 
 ## Frontend Design
@@ -422,7 +423,7 @@ All endpoints except auth are protected via JWT Bearer token (`Authorization: Be
    - Rendered markdown report (react-markdown + remark-gfm) with numbered source references
    - Execution Log Panel: agent-grouped timeline with expandable Tavily request/response details and LLM prompt/response details, cost summary
    - Export button
-   - Research API Comparison (`ResearchComparison.tsx`): Collapsible panel with 3 states (idle/loading/done). Triggers `POST /analysis/{id}/compare`, shows metrics dashboard with 4 performance cards (time, sources, credits, report length), source coverage pills (pipeline-only/shared/research-only with domain breakdown), capabilities table (probability, evidence categorization, cross-platform, structured assessment vs narrative report + citations), and side-by-side markdown reports. "Re-run" button passes `force=true` to bypass cache. All metrics computed client-side from `Analysis` data via `computeMetrics()`. Credits shown as pipeline exact total vs Research "4-110" range (mini model doesn't report exact usage).
+   - Research API Comparison (`ResearchComparison.tsx`): Collapsible panel with 3 states (idle/loading/done). Triggers `POST /analysis/{id}/compare`, shows metrics dashboard with 4 performance cards (time, sources, credits, report length), source coverage pills (pipeline-only/shared/research-only with domain breakdown), and side-by-side markdown reports. "Re-run" button passes `force=true` to bypass cache. All metrics computed client-side from `Analysis` data via `computeMetrics()`. Credits shown as pipeline exact total vs Research "4-110" range (mini model doesn't report exact usage). **LLM Quality Assessment** (`JudgePanel`): Triggers `POST /analysis/{id}/judge` using `gpt-4.1-mini` to score both reports on 5 dimensions (Factual Accuracy, Analytical Depth, Source Diversity, Structure & Clarity, Actionability) with 1-10 scores, overall scores, and a verdict. Cached in MongoDB. "Re-run" button passes `force=true`.
 
 ---
 

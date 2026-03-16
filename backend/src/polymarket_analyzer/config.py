@@ -16,6 +16,7 @@ class Settings(BaseSettings):
 
     # OpenAI
     openai_model: str = "gpt-4o-mini"
+    judge_model: str = "gpt-4.1-mini"  # More capable model for LLM judge comparison
 
     # Auth
     jwt_secret: str = "change-me-in-production"

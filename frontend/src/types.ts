@@ -23,6 +23,7 @@ export interface Analysis {
   tavily_research_result: string | null;
   tavily_research_sources: ResearchSource[] | null;
   tavily_research_time_ms: number | null;
+  llm_judge_result: JudgeResult | null;
 }
 
 export interface MarketData {
@@ -161,6 +162,22 @@ export interface ComparisonMetrics {
   overlap: { urls: string[]; domains: string[] };
   pipeline_exclusive: { urls: string[]; domains: string[] };
   research_exclusive: { urls: string[]; domains: string[] };
+}
+
+export interface JudgeDimension {
+  name: string;
+  pipeline_score: number;
+  research_score: number;
+  explanation: string;
+}
+
+export interface JudgeResult {
+  dimensions: JudgeDimension[];
+  pipeline_overall: number;
+  research_overall: number;
+  verdict: string;
+  model: string;
+  time_ms: number;
 }
 
 export interface ComparisonResponse {
