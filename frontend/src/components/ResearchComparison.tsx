@@ -6,7 +6,7 @@ import {
   Clock, FileSearch, Coins, FileText, CheckCircle2,
   ArrowUpRight, ArrowDownRight, Scale, RotateCcw,
 } from 'lucide-react';
-import type { Analysis, ComparisonMetrics, JudgeResult } from '../types';
+import type { Analysis, ComparisonMetrics } from '../types';
 import { triggerComparison, triggerJudge, getAnalysis } from '../api';
 
 interface ResearchComparisonProps {
